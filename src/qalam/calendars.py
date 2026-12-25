@@ -7,8 +7,10 @@ from typing import Literal
 
 CalendarName = Literal["gregorian", "hijri", "ethiopian"]
 
-_HIJRI_EPOCH_JDN = 1948440  # 1 Muharram 1 AH (tabular civil epoch: 622-07-16 Julian / 622-07-19 Greg)
-_ETHIOPIAN_EPOCH_JDN = 1724221  # 1 Meskerem 1 E.C. (8-08-29 Julian)
+# 1 Muharram 1 AH (tabular civil epoch: 622-07-16 Julian / 622-07-19 Gregorian)
+_HIJRI_EPOCH_JDN = 1948440
+# 1 Meskerem 1 E.C. (8-08-29 Julian)
+_ETHIOPIAN_EPOCH_JDN = 1724221
 
 GREGORIAN_MONTHS = (
     "January",

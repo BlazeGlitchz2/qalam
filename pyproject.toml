@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=68.0"]
+requires = ["setuptools>=77.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "qalam-i18n"
 version = "0.1.0"
 description = "Zero-dependency CLI & library for MENA and Africa script integrity, BiDi safety, RTL CSS auditing, localization QA, and offline multi-calendar conversion."
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 keywords = [
     "arabic",
@@ -29,7 +30,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
     "Natural Language :: Arabic",
     "Natural Language :: English",
     "Operating System :: OS Independent",

@@ -155,7 +155,10 @@ def audit_html_markup(html: str, *, filename: str = "") -> list[MarkupFinding]:
                 severity="warning",
                 line=line_no,
                 column=col,
-                message="Root <html> element is missing a 'lang' attribute (hurts screen readers & shaping).",
+                message=(
+                    "Root <html> element is missing a 'lang' attribute "
+                    "(hurts screen readers & shaping)."
+                ),
                 suggestion='Add lang="ar" (or appropriate BCP 47 tag) to <html>.',
                 file=filename,
             )
@@ -174,7 +177,9 @@ def audit_html_markup(html: str, *, filename: str = "") -> list[MarkupFinding]:
                     severity="error",
                     line=line_no,
                     column=col,
-                    message=f"Root <html> declares RTL language '{lang}' but is missing dir=\"rtl\".",
+                    message=(
+                        f"Root <html> declares RTL language '{lang}' but is missing dir=\"rtl\"."
+                    ),
                     suggestion='Add dir="rtl" to the <html> element.',
                     file=filename,
                 )

@@ -124,10 +124,7 @@ def profile_scripts(text: str) -> dict[str, int]:
 
 def has_rtl_characters(text: str) -> bool:
     """Return True if ``text`` contains strong RTL characters."""
-    for ch in text:
-        if unicodedata.bidirectional(ch) in {"R", "AL"}:
-            return True
-    return False
+    return any(unicodedata.bidirectional(ch) in {"R", "AL"} for ch in text)
 
 
 def _is_inside_isolate(text: str, start: int, end: int) -> bool:
@@ -152,7 +149,9 @@ def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> Bid
                 BidiFinding(
                     code="BIDI_OVERRIDE",
                     severity="error",
-                    message=f"Dangerous bidirectional control character detected: {_DANGEROUS_BIDI[ch]}",
+                    message=(
+                        f"Dangerous bidirectional control character detected: {_DANGEROUS_BIDI[ch]}"
+                    ),
                     index=idx,
                     snippet=f"U+{ord(ch):04X}",
                 )
@@ -165,7 +164,10 @@ def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> Bid
                     BidiFinding(
                         code="BIDI_UNMATCHED_PDI",
                         severity="warning",
-                        message="Unmatched Pop Directional Isolate (U+2069) without matching LRI/RLI/FSI.",
+                        message=(
+                            "Unmatched Pop Directional Isolate (U+2069) "
+                            "without matching LRI/RLI/FSI."
+                        ),
                         index=idx,
                         snippet="U+2069",
                     )
@@ -180,7 +182,10 @@ def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> Bid
                     BidiFinding(
                         code="BIDI_UNMATCHED_PDF",
                         severity="warning",
-                        message="Unmatched Pop Directional Formatting (U+202C) without matching embedding/override.",
+                        message=(
+                            "Unmatched Pop Directional Formatting (U+202C) "
+                            "without matching embedding/override."
+                        ),
                         index=idx,
                         snippet="U+202C",
                     )
@@ -202,7 +207,10 @@ def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> Bid
             BidiFinding(
                 code="BIDI_UNCLOSED_EMBEDDING",
                 severity="error",
-                message=f"{embed_depth} unclosed directional embedding/override(s) missing PDF (U+202C).",
+                message=(
+                    f"{embed_depth} unclosed directional embedding/override(s) "
+                    "missing PDF (U+202C)."
+                ),
                 index=len(text),
             )
         )

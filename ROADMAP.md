@@ -7,7 +7,7 @@ Status: ACTIVE
 - **Type:** CLI + zero-dependency Python Library (MCP-server ready roadmap)
 - **Language / Runtime:** Python 3.10+ (stdlib only in runtime)
 - **License:** MIT (OSI-approved)
-- **Repository URL:** _TBD (local-first until user publishes)_
+- **Repository URL:** https://github.com/BlazeGlitchz2/qalam
 - **One-line value proposition:** Open-source RTL, BiDi, Arabic/African-script normalization, localization QA, and offline Hijri/Ethiopian/Gregorian calendar toolkit helping developers, NGOs, and civic teams ship trustworthy multilingual apps across MENA and Africa.
 
 ## v0.1.0 MVP
@@ -18,7 +18,7 @@ Status: ACTIVE
 - [x] Write concise `README.md` with install, quickstart, and usage examples
 
 ## v0.2.0 Reliability & Tests
-- [ ] Run full automated test, lint, and typecheck suite locally and fix any edge cases discovered
+- [x] Run full automated test, lint, and typecheck suite locally and fix any edge cases discovered
 - [ ] Add integration tests covering real-world NGO/civic JSON, PO, HTML, and CSS fixture repositories
 - [ ] Harden error messages, exit codes, and CLI `--fix` atomic file writes
 - [ ] Benchmark scanning speed on large localization bundles (10k+ keys) and optimize hot paths
@@ -29,6 +29,6 @@ Status: ACTIVE
 ## Launch Checklist
 - [ ] Verify OSI license header/file and clean git history (no secrets or temp files)
 - [ ] Cut tagged `v0.1.0` release notes and changelog
-- [ ] Publish package dry-run check (`python -m build`)
+- [x] Publish package dry-run check (`uv build`)
 - [ ] Prepare concise Show HN / Reddit / GitHub Discussions launch post draft
 - [ ] Set up issue and PR templates in `.github/`
