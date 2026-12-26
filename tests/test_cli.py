@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import stat
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
-from qalam.cli import main
+from qalam.cli import atomic_write_text, main
 
 
 def _run_cli(args: list[str]) -> tuple[int, str, str]:
@@ -79,6 +82,116 @@ class TestCli(unittest.TestCase):
             scan_payload = json.loads(out_scan)
             self.assertEqual(scan_payload["total_findings"], 2)
             self.assertEqual(len(scan_payload["paths"]), 2)
+
+    def test_audit_css_fix_atomic_and_preserves_mode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            css = root / "style.css"
+            html = root / "index.html"
+            css.write_bytes(b".box { margin-left: 10px;\r\n text-align: left !important; }\r\n")
+            os.chmod(css, 0o640)
+            html.write_text('<html lang="ar"><body></body></html>', encoding="utf-8")
+
+            code_fix, out_fix, err_fix = _run_cli(["audit-css", "--fix", "--json", str(root)])
+            self.assertEqual(code_fix, 0, err_fix)
+            payload = json.loads(out_fix)
+            self.assertEqual(payload["total_fixes"], 3)
+            self.assertEqual(payload["remaining_findings"], [])
+            self.assertEqual(stat.S_IMODE(css.stat().st_mode), 0o640)
+            self.assertEqual(
+                css.read_bytes(),
+                b".box { margin-inline-start: 10px;\r\n text-align: start !important; }\r\n",
+            )
+            self.assertEqual(
+                html.read_text(encoding="utf-8"),
+                '<html lang="ar" dir="rtl"><body></body></html>',
+            )
+
+    def test_audit_css_fix_reports_unfixable_html_missing_lang(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            css = root / "style.css"
+            html = root / "index.html"
+            css.write_text(".box { padding-right: 4px; }\n", encoding="utf-8")
+            html.write_text("<html><body></body></html>", encoding="utf-8")
+
+            code, out, _ = _run_cli(["audit-css", "--fix", str(root)])
+            self.assertEqual(code, 1)
+            self.assertIn("Fixed 1 issue(s) across 1 file(s).", out)
+            self.assertIn("HTML_MISSING_LANG", out)
+
+    def test_scan_fix_updates_markup_and_leaves_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            css = root / "app.css"
+            css.write_text(".btn { float: right; }\n", encoding="utf-8")
+
+            code, out, _ = _run_cli(["scan", "--fix", "--json", str(root)])
+            self.assertEqual(code, 0)
+            payload = json.loads(out)
+            self.assertEqual(payload["total_fixes"], 1)
+            self.assertEqual(payload["total_findings"], 0)
+            self.assertEqual(css.read_text(encoding="utf-8"), ".btn { float: inline-end; }\n")
+
+    def test_atomic_write_text_cleans_temp_on_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "sample.css"
+            target.write_text("original", encoding="utf-8")
+            with (
+                patch("qalam.cli.os.replace", side_effect=OSError("disk full")),
+                self.assertRaises(OSError),
+            ):
+                atomic_write_text(target, "updated")
+            self.assertEqual(target.read_text(encoding="utf-8"), "original")
+            self.assertEqual(list(Path(tmp).iterdir()), [target])
+
+    def test_hardened_error_exit_codes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad_utf8 = root / "broken.css"
+            bad_utf8.write_bytes(b"\xff\xfe\xfd")
+            bad_json = root / "bad.json"
+            bad_json.write_text("{bad", encoding="utf-8")
+            list_json = root / "list.json"
+            list_json.write_text("[]", encoding="utf-8")
+            good_json = root / "en.json"
+            good_json.write_text('{"a": "1"}', encoding="utf-8")
+            bad_txt = root / "binary.txt"
+            bad_txt.write_bytes(b"\xff\xfe")
+
+            code, _, err = _run_cli(["audit-css", str(root / "missing")])
+            self.assertEqual(code, 2)
+            self.assertIn("Error: path not found", err)
+
+            code, _, err = _run_cli(["audit-css", str(bad_utf8)])
+            self.assertEqual(code, 2)
+            self.assertIn("Error:", err)
+
+            code, _, err = _run_cli(
+                ["audit-i18n", "--source", str(root), "--target", str(good_json)]
+            )
+            self.assertEqual(code, 2)
+            self.assertIn("expected a file", err)
+
+            code, _, err = _run_cli(
+                ["audit-i18n", "--source", str(good_json), "--target", str(bad_json)]
+            )
+            self.assertEqual(code, 2)
+            self.assertIn("invalid JSON", err)
+
+            code, _, err = _run_cli(
+                ["audit-i18n", "--source", str(good_json), "--target", str(list_json)]
+            )
+            self.assertEqual(code, 2)
+            self.assertIn("top-level JSON object", err)
+
+            code, _, err = _run_cli(["scan", str(root / "nope")])
+            self.assertEqual(code, 2)
+            self.assertIn("Error: path not found", err)
+
+            # scan skips non-UTF-8 .txt files gracefully
+            code, _, _ = _run_cli(["scan", str(bad_txt)])
+            self.assertEqual(code, 0)
 
 
 if __name__ == "__main__":

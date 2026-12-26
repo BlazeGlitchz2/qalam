@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
+import stat
 import sys
+import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from .bidi import check_bidi_safety, isolate_ltr_tokens
 from .calendars import CalendarName, convert_date
-from .css_audit import MarkupFinding, audit_css, audit_html_markup
+from .css_audit import (
+    MarkupFinding,
+    audit_css,
+    audit_html_markup,
+    fix_css,
+    fix_html_markup,
+)
 from .locale_audit import audit_locale_pair
 from .normalize import DigitStyle, normalize_arabic
 
@@ -20,22 +30,87 @@ _HTML_EXTENSIONS = {".html", ".htm"}
 _IGNORE_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__"}
 
 
-def _iter_files(target: Path, extensions: set[str]) -> list[Path]:
+class _CliInputError(Exception):
+    """Raised when CLI input cannot be read or decoded."""
+
+
+def _error(message: str) -> int:
+    print(f"Error: {message}", file=sys.stderr)
+    return 2
+
+
+def _read_utf8_file(path: Path) -> str:
+    with path.open("r", encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
+def atomic_write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
+    """Atomically write ``content`` to ``path`` via a same-directory temporary file."""
+    parent = path.parent
+    mode: int | None = None
+    if path.exists():
+        mode = stat.S_IMODE(path.stat().st_mode)
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding=encoding,
+            newline="",
+            dir=parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp:
+            tmp_path = Path(tmp.name)
+            tmp.write(content)
+            tmp.flush()
+            with contextlib.suppress(OSError):
+                os.fsync(tmp.fileno())
+        if mode is not None:
+            os.chmod(tmp_path, mode)
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def _iter_files(
+    target: Path,
+    extensions: set[str],
+    *,
+    filter_single_file: bool = False,
+) -> list[Path]:
     if target.is_file():
+        if filter_single_file and target.suffix.lower() not in extensions:
+            return []
         return [target]
+    if not target.is_dir():
+        raise OSError(f"unsupported file type: {target}")
+
+    def _raise_walk_error(err: OSError) -> None:
+        raise err
+
     files: list[Path] = []
-    for path in sorted(target.rglob("*")):
-        if any(part in _IGNORE_DIRS for part in path.parts):
-            continue
-        if path.is_file() and path.suffix.lower() in extensions:
-            files.append(path)
+    for root, dirnames, filenames in os.walk(target, onerror=_raise_walk_error):
+        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORE_DIRS)
+        root_path = Path(root)
+        for name in sorted(filenames):
+            candidate = root_path / name
+            if candidate.suffix.lower() in extensions:
+                files.append(candidate)
+    files.sort()
     return files
 
 
 def _read_text_arg(value: str | None) -> str:
     if value is not None:
         return value
-    return sys.stdin.read()
+    try:
+        return sys.stdin.read()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise _CliInputError(f"failed to read standard input: {exc}") from exc
 
 
 def _emit_json(payload: Any) -> None:
@@ -88,58 +163,107 @@ def _cmd_bidi_isolate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _collect_markup_findings(paths: list[Path]) -> list[MarkupFinding]:
+def _process_markup_files(
+    paths: list[Path],
+    *,
+    fix: bool = False,
+    filter_single_file: bool = False,
+) -> tuple[list[MarkupFinding], list[dict[str, Any]]]:
     findings: list[MarkupFinding] = []
+    fixed_files: list[dict[str, Any]] = []
     for target in paths:
-        for path in _iter_files(target, _CSS_EXTENSIONS | _HTML_EXTENSIONS):
-            content = path.read_text(encoding="utf-8")
+        for path in _iter_files(
+            target,
+            _CSS_EXTENSIONS | _HTML_EXTENSIONS,
+            filter_single_file=filter_single_file,
+        ):
+            try:
+                content = _read_utf8_file(path)
+            except (OSError, UnicodeDecodeError) as exc:
+                raise OSError(f"{path}: {exc}") from exc
+
             rel = str(path)
-            if path.suffix.lower() in _CSS_EXTENSIONS:
+            is_css = path.suffix.lower() in _CSS_EXTENSIONS
+            if fix:
+                fixed_content, fix_count = fix_css(content) if is_css else fix_html_markup(content)
+                if fix_count > 0 and fixed_content != content:
+                    atomic_write_text(path, fixed_content)
+                    fixed_files.append({"file": rel, "fixes": fix_count})
+                    content = fixed_content
+
+            if is_css:
                 findings.extend(audit_css(content, filename=rel))
             else:
                 findings.extend(audit_html_markup(content, filename=rel))
-    return findings
+    return findings, fixed_files
 
 
 def _cmd_audit_css(args: argparse.Namespace) -> int:
     paths = [Path(p) for p in args.paths]
     for path in paths:
         if not path.exists():
-            print(f"Error: path not found: {path}", file=sys.stderr)
-            return 2
+            return _error(f"path not found: {path}")
 
-    findings = _collect_markup_findings(paths)
+    try:
+        findings, fixed_files = _process_markup_files(paths, fix=args.fix)
+    except OSError as exc:
+        return _error(str(exc))
+
+    total_fixes = sum(entry["fixes"] for entry in fixed_files)
     if args.json:
-        _emit_json([f.to_dict() for f in findings])
+        if args.fix:
+            _emit_json(
+                {
+                    "fixed_files": fixed_files,
+                    "total_fixes": total_fixes,
+                    "remaining_findings": [f.to_dict() for f in findings],
+                }
+            )
+        else:
+            _emit_json([f.to_dict() for f in findings])
     else:
+        if total_fixes > 0:
+            print(f"Fixed {total_fixes} issue(s) across {len(fixed_files)} file(s).")
         if not findings:
-            print("OK: no RTL CSS/HTML findings.")
+            msg = (
+                "OK: no remaining RTL CSS/HTML findings."
+                if total_fixes > 0
+                else "OK: no RTL CSS/HTML findings."
+            )
+            print(msg)
         for f in findings:
             loc = f"{f.file}:{f.line}:{f.column}" if f.file else f"{f.line}:{f.column}"
             print(f"{f.severity.upper()} {loc} {f.code}: {f.message} -> {f.suggestion}")
     return 0 if not findings else 1
 
 
+def _load_json_object(path: Path) -> dict[str, Any]:
+    raw = _read_utf8_file(path)
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"locale file must contain a top-level JSON object: {path}")
+    return data
+
+
 def _cmd_audit_i18n(args: argparse.Namespace) -> int:
     source_path = Path(args.source)
     target_path = Path(args.target)
     for path in (source_path, target_path):
+        if not path.exists():
+            return _error(f"file not found: {path}")
         if not path.is_file():
-            print(f"Error: file not found: {path}", file=sys.stderr)
-            return 2
+            return _error(f"expected a file, got directory or special path: {path}")
 
-    try:
-        source_data = json.loads(source_path.read_text(encoding="utf-8"))
-        target_data = json.loads(target_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        print(f"Error: invalid JSON: {exc}", file=sys.stderr)
-        return 2
+    loaded: dict[Path, dict[str, Any]] = {}
+    for path in (source_path, target_path):
+        try:
+            loaded[path] = _load_json_object(path)
+        except json.JSONDecodeError as exc:
+            return _error(f"invalid JSON in {path}: {exc}")
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return _error(f"{path}: {exc}")
 
-    if not isinstance(source_data, dict) or not isinstance(target_data, dict):
-        print("Error: locale files must contain top-level JSON objects.", file=sys.stderr)
-        return 2
-
-    findings = audit_locale_pair(source_data, target_data, target_lang=args.lang)
+    findings = audit_locale_pair(loaded[source_path], loaded[target_path], target_lang=args.lang)
     if args.json:
         _emit_json([f.to_dict() for f in findings])
     else:
@@ -155,8 +279,7 @@ def _cmd_date(args: argparse.Namespace) -> int:
     try:
         converted = convert_date(args.date, source=source)
     except ValueError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 2
+        return _error(str(exc))
 
     if args.json:
         _emit_json(
@@ -181,19 +304,31 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     roots = [Path(p) for p in (args.paths or ["."])]
     for root in roots:
         if not root.exists():
-            print(f"Error: path not found: {root}", file=sys.stderr)
-            return 2
+            return _error(f"path not found: {root}")
 
-    markup_findings = _collect_markup_findings(roots)
+    try:
+        markup_findings, fixed_files = _process_markup_files(
+            roots,
+            fix=args.fix,
+            filter_single_file=True,
+        )
+    except OSError as exc:
+        return _error(str(exc))
+
     bidi_findings: list[dict[str, Any]] = []
-
     text_exts = _CSS_EXTENSIONS | _HTML_EXTENSIONS | {".json", ".md", ".txt", ".py", ".js", ".ts"}
     for root in roots:
-        for path in _iter_files(root, text_exts):
+        try:
+            text_files = _iter_files(root, text_exts)
+        except OSError as exc:
+            return _error(str(exc))
+        for path in text_files:
             try:
-                content = path.read_text(encoding="utf-8")
+                content = _read_utf8_file(path)
             except UnicodeDecodeError:
                 continue
+            except OSError as exc:
+                return _error(f"{path}: {exc}")
             report = check_bidi_safety(content, check_unisolated_tokens=False)
             for finding in report.findings:
                 entry = finding.to_dict()
@@ -201,16 +336,21 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 bidi_findings.append(entry)
 
     total = len(markup_findings) + len(bidi_findings)
+    total_fixes = sum(entry["fixes"] for entry in fixed_files)
     if args.json:
-        _emit_json(
-            {
-                "paths": [str(r) for r in roots],
-                "total_findings": total,
-                "markup_findings": [f.to_dict() for f in markup_findings],
-                "bidi_findings": bidi_findings,
-            }
-        )
+        payload: dict[str, Any] = {
+            "paths": [str(r) for r in roots],
+            "total_findings": total,
+            "markup_findings": [f.to_dict() for f in markup_findings],
+            "bidi_findings": bidi_findings,
+        }
+        if args.fix:
+            payload["fixed_files"] = fixed_files
+            payload["total_fixes"] = total_fixes
+        _emit_json(payload)
     else:
+        if total_fixes > 0:
+            print(f"Fixed {total_fixes} issue(s) across {len(fixed_files)} file(s).")
         target_label = ", ".join(str(r) for r in roots)
         if total == 0:
             print(f"OK: {target_label} passed all qalam checks.")
@@ -294,6 +434,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_css = sub.add_parser("audit-css", help="Audit CSS/SCSS and HTML files for RTL readiness.")
     p_css.add_argument("paths", nargs="+", help="Files or directories to scan.")
+    p_css.add_argument(
+        "--fix",
+        action="store_true",
+        help="Atomically rewrite physical CSS declarations and RTL HTML dir attributes in place.",
+    )
     p_css.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_css.set_defaults(func=_cmd_audit_css)
 
@@ -328,6 +473,11 @@ def build_parser() -> argparse.ArgumentParser:
         nargs="*",
         help="Directories or files to scan (defaults to '.').",
     )
+    p_scan.add_argument(
+        "--fix",
+        action="store_true",
+        help="Atomically apply safe RTL CSS/HTML fixes before reporting remaining findings.",
+    )
     p_scan.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_scan.set_defaults(func=_cmd_scan)
 
@@ -339,7 +489,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     handler = args.func
-    return int(handler(args))
+    try:
+        return int(handler(args))
+    except _CliInputError as exc:
+        return _error(str(exc))
+    except BrokenPipeError:
+        return 0
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":

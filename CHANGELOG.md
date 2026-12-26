@@ -4,6 +4,15 @@ All notable changes to `qalam` (`qalam-i18n`) will be documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **CLI `--fix` with atomic file writes**: `qalam audit-css --fix` and `qalam scan --fix` safely rewrite physical CSS declarations to logical properties (`fix_css`) and add/correct `dir="rtl"` on RTL HTML roots (`fix_html_markup`) via same-directory temporary files, preserving file permissions and line endings.
+- **Public fixer APIs**: Exported `fix_css` and `fix_html_markup` from `qalam` (`qalam.css_audit`).
+
+### Fixed
+- **Hardened CLI error handling & exit codes**: Consistent exit code `2` with clear `Error:` messages on `stderr` for unreadable files, directory-vs-file mismatches, invalid UTF-8 inputs, and per-file JSON syntax errors, plus clean `BrokenPipeError` / `KeyboardInterrupt` handling.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

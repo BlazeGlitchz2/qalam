@@ -14,7 +14,7 @@ from .calendars import (
     jdn_to_gregorian,
     jdn_to_hijri,
 )
-from .css_audit import MarkupFinding, audit_css, audit_html_markup
+from .css_audit import MarkupFinding, audit_css, audit_html_markup, fix_css, fix_html_markup
 from .locale_audit import ARABIC_PLURAL_FORMS, LocaleFinding, audit_locale_pair, flatten_messages
 from .normalize import (
     convert_digits,
@@ -43,6 +43,8 @@ __all__ = [
     "convert_digits",
     "detect_digit_styles",
     "ethiopian_to_jdn",
+    "fix_css",
+    "fix_html_markup",
     "flatten_messages",
     "gregorian_to_jdn",
     "hijri_to_jdn",

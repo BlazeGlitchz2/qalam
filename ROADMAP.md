@@ -20,7 +20,7 @@ Status: ACTIVE
 ## v0.2.0 Reliability & Tests
 - [x] Run full automated test, lint, and typecheck suite locally and fix any edge cases discovered
 - [ ] Add integration tests covering real-world NGO/civic JSON, PO, HTML, and CSS fixture repositories
-- [ ] Harden error messages, exit codes, and CLI `--fix` atomic file writes
+- [x] Harden error messages, exit codes, and CLI `--fix` atomic file writes
 - [ ] Benchmark scanning speed on large localization bundles (10k+ keys) and optimize hot paths
 - [ ] Add Arabic/French/Swahili plural-rule validation (CLDR categories) and Ethiopian/Amazigh script QA rules
 - [ ] Add optional MCP server adapter exposing `qalam` checks to AI coding assistants

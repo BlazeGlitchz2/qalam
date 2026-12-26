@@ -79,12 +79,13 @@ class MarkupFinding:
 
 def _strip_comments_preserving_lines(css: str) -> str:
     def _replace(match: re.Match[str]) -> str:
-        return "".join("\n" if ch == "\n" else " " for ch in match.group(0))
+        return "".join(ch if ch in ("\n", "\r") else " " for ch in match.group(0))
 
     return _CSS_COMMENT_RE.sub(_replace, css)
 
 
 _IMPORTANT_RE = re.compile(r"\s*!important\s*$", re.IGNORECASE)
+_PHYSICAL_KEYWORD_RE = re.compile(r"^(\s*)(?:left|right)\b", re.IGNORECASE)
 
 
 def audit_css(css: str, *, filename: str = "") -> list[MarkupFinding]:
@@ -202,3 +203,82 @@ def audit_html_markup(html: str, *, filename: str = "") -> list[MarkupFinding]:
             )
 
     return findings
+
+
+def fix_css(css: str) -> tuple[str, int]:
+    """Rewrite physical CSS properties and directional values to logical equivalents.
+
+    Comments, indentation, line endings, and ``!important`` modifiers are preserved.
+    Returns ``(updated_css, fix_count)``.
+    """
+    cleaned = _strip_comments_preserving_lines(css)
+    parts: list[str] = []
+    last_end = 0
+    fix_count = 0
+
+    for match in _CSS_DECL_RE.finditer(cleaned):
+        prop = match.group(1).lower()
+        value = _IMPORTANT_RE.sub("", match.group(2).strip()).strip().lower()
+
+        if prop in _PHYSICAL_PROPERTY_MAP:
+            logical = _PHYSICAL_PROPERTY_MAP[prop]
+            prop_start, prop_end = match.span(1)
+            parts.append(css[last_end:prop_start])
+            parts.append(logical)
+            last_end = prop_end
+            fix_count += 1
+        elif (prop, value) in _PHYSICAL_VALUE_SUGGESTIONS:
+            replacement_val = _PHYSICAL_VALUE_SUGGESTIONS[(prop, value)].split(":", 1)[1].strip()
+            val_start, val_end = match.span(2)
+            orig_val = css[val_start:val_end]
+            updated_val, count = _PHYSICAL_KEYWORD_RE.subn(
+                rf"\1{replacement_val}",
+                orig_val,
+                count=1,
+            )
+            if count > 0:
+                parts.append(css[last_end:val_start])
+                parts.append(updated_val)
+                last_end = val_end
+                fix_count += 1
+
+    if fix_count == 0:
+        return css, 0
+    parts.append(css[last_end:])
+    return "".join(parts), fix_count
+
+
+def fix_html_markup(html: str) -> tuple[str, int]:
+    """Add or correct ``dir="rtl"`` on ``<html>`` elements that declare an RTL language.
+
+    Elements missing ``lang`` are left unchanged because the language cannot be inferred.
+    Returns ``(updated_html, fix_count)``.
+    """
+    match = _HTML_TAG_RE.search(html)
+    if match is None:
+        return html, 0
+
+    attrs = match.group(1)
+    lang_match = _ATTR_LANG_RE.search(attrs)
+    if lang_match is None:
+        return html, 0
+
+    primary_lang = lang_match.group(1).lower().split("-", 1)[0]
+    if primary_lang not in _RTL_LANG_PREFIXES:
+        return html, 0
+
+    dir_match = _ATTR_DIR_RE.search(attrs)
+    attrs_start, attrs_end = match.span(1)
+
+    if dir_match is None:
+        stripped = attrs.rstrip()
+        trailing = attrs[len(stripped) :]
+        new_attrs = f'{stripped} dir="rtl"{trailing}'
+        return html[:attrs_start] + new_attrs + html[attrs_end:], 1
+
+    if dir_match.group(1).lower() != "rtl":
+        dir_start, dir_end = dir_match.span(1)
+        new_attrs = attrs[:dir_start] + "rtl" + attrs[dir_end:]
+        return html[:attrs_start] + new_attrs + html[attrs_end:], 1
+
+    return html, 0

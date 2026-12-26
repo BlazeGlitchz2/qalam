@@ -42,9 +42,10 @@ qalam bidi-check "اتصل على +212-600-000000 أو زر https://example.org"
 qalam bidi-isolate "اتصل على +212-600-000000 أو زر https://example.org"
 ```
 
-### 3. Audit CSS for RTL logical properties & HTML for `dir`/`lang`
+### 3. Audit (and auto-fix) CSS for RTL logical properties & HTML for `dir`/`lang`
 ```bash
 qalam audit-css src/styles/
+qalam audit-css --fix src/styles/
 qalam audit-css --json src/styles/app.css
 ```
 
@@ -64,6 +65,7 @@ qalam date --from gregorian 2024-09-11
 ### 6. Scan an entire project directory in CI
 ```bash
 qalam scan .
+qalam scan --fix .
 ```
 
 Exit codes:
@@ -80,6 +82,8 @@ from qalam import (
     audit_locale_pair,
     check_bidi_safety,
     convert_date,
+    fix_css,
+    fix_html_markup,
     isolate_ltr_tokens,
     normalize_arabic,
     profile_scripts,
