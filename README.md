@@ -11,7 +11,7 @@ Every day, millions of people across the Middle East, North Africa, and Sub-Saha
 - **Built for real regional scripts** — profiles and audits Arabic, Tifinagh (Tamazight/Amazigh), Ethiopic/Ge'ez (Amharic/Tigrinya), Hebrew, Syriac, N'Ko, Thaana, Coptic, and Latin text.
 - **Protects users from BiDi & Trojan Source bugs** — detects unbalanced directional controls, dangerous overrides (`U+202A–U+202E`), and unisolated phone numbers, URLs, emails, and template placeholders inside RTL strings.
 - **Catches RTL layout bugs early** — audits CSS/SCSS files for physical properties (`margin-left`, `padding-right`, `text-align: left`, corner radii) and proposes exact CSS Logical Property fixes (`margin-inline-start`, etc.), plus HTML `dir`/`lang` checks.
-- **Audits localization bundles** — checks placeholder parity, empty/untranslated strings, mixed Eastern/Western digit styles, and Arabic 6-form plural readiness.
+- **Audits localization bundles** — checks placeholder parity, empty/untranslated strings, mixed Eastern/Western digit styles, CLDR plural-rule completeness (Arabic, French, Swahili, Amharic, Tigrinya, Tamazight, and more), and Ethiopic/Tifinagh script QA rules.
 - **Offline multi-calendar support** — exact JDN-based conversions between **Gregorian**, **Islamic (tabular Hijri)**, and **Ethiopian (Ge'ez)** calendars with zero external API calls.
 
 ## Installation
@@ -51,10 +51,18 @@ qalam audit-css --json src/styles/app.css
 
 ### 4. Audit localization JSON files against a source locale
 ```bash
-qalam audit-i18n --source locales/en.json --target locales/ar.json
+qalam audit-i18n --source locales/en.json --target locales/ar.json --lang ar
+qalam audit-i18n --source locales/en.json --target locales/fr.json --lang fr
+qalam audit-i18n --source locales/en.json --target locales/sw.json --lang sw
 ```
 
-### 5. Convert dates across Gregorian, Hijri, and Ethiopian calendars offline
+### 5. Run Ethiopic & Amazigh (Tifinagh) script QA
+```bash
+qalam script-qa --lang am "ሰላም፣ እንዴት ነህ።"
+qalam script-qa --lang zgh "ⵜⴰⵎⴰⵣⵉⵖⵜ"
+```
+
+### 6. Convert dates across Gregorian, Hijri, and Ethiopian calendars offline
 ```bash
 qalam date --from gregorian 2024-09-11
 # gregorian: 2024-09-11
@@ -62,7 +70,7 @@ qalam date --from gregorian 2024-09-11
 # ethiopian: 2017-01-01 (Meskerem)
 ```
 
-### 6. Scan an entire project directory in CI
+### 7. Scan an entire project directory in CI
 ```bash
 qalam scan .
 qalam scan --fix .
@@ -80,19 +88,23 @@ from qalam import (
     audit_css,
     audit_html_markup,
     audit_locale_pair,
+    audit_script_qa,
     check_bidi_safety,
     convert_date,
     fix_css,
     fix_html_markup,
+    get_cldr_plural_forms,
     isolate_ltr_tokens,
     normalize_arabic,
     profile_scripts,
+    select_plural_category,
 )
 
 text = normalize_arabic("مَرْحَبًا بِكُمْ ٢٠٢٦", digits="western")
 report = check_bidi_safety("الرقم +20-100-000000 متاح لـ {user}")
 safe = isolate_ltr_tokens("الرقم +20-100-000000 متاح لـ {user}")
 dates = convert_date("2024-09-11", source="gregorian")
+cat = select_plural_category(5, "ar")  # "few"
 ```
 
 ## Supported Scripts in Profiler

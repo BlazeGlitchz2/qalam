@@ -3,8 +3,16 @@
 from __future__ import annotations
 
 import unittest
+from decimal import Decimal
 
-from qalam.locale_audit import audit_locale_pair, extract_placeholders, flatten_messages
+from qalam.locale_audit import (
+    audit_locale_pair,
+    check_plural_groups,
+    extract_placeholders,
+    flatten_messages,
+    get_cldr_plural_forms,
+    select_plural_category,
+)
 
 
 class TestLocaleAudit(unittest.TestCase):
@@ -54,6 +62,91 @@ class TestLocaleAudit(unittest.TestCase):
         self.assertIn("I18N_PLACEHOLDER_MISMATCH", codes)
         self.assertIn("I18N_MIXED_DIGITS", codes)
         self.assertIn("I18N_INCOMPLETE_ARABIC_PLURALS", codes)
+
+    def test_cldr_plural_forms_for_french_swahili_amharic_amazigh(self) -> None:
+        self.assertEqual(get_cldr_plural_forms("fr-FR"), ("one", "many", "other"))
+        self.assertEqual(get_cldr_plural_forms("sw_KE"), ("one", "other"))
+        self.assertEqual(get_cldr_plural_forms("am"), ("one", "other"))
+        self.assertEqual(get_cldr_plural_forms("zgh"), ("one", "other"))
+
+        # French requires one, many, other
+        fr_missing = check_plural_groups(
+            {"files": {"one": "{n} fichier", "other": "{n} fichiers"}},
+            target_lang="fr",
+        )
+        self.assertEqual([f.code for f in fr_missing], ["I18N_INCOMPLETE_PLURALS"])
+        self.assertIn("many", fr_missing[0].message)
+
+        fr_ok = check_plural_groups(
+            {
+                "files": {
+                    "one": "{n} fichier",
+                    "many": "{n} de fichiers",
+                    "other": "{n} fichiers",
+                }
+            },
+            target_lang="fr-CA",
+        )
+        self.assertEqual(fr_ok, [])
+
+        # Swahili flags missing 'other' and unexpected Arabic-style 'few'/'two'
+        sw_findings = check_plural_groups(
+            {"days": {"one": "siku {n}", "few": "siku {n}"}},
+            target_lang="sw",
+        )
+        self.assertEqual(
+            {f.code for f in sw_findings},
+            {"I18N_INCOMPLETE_PLURALS", "I18N_UNEXPECTED_PLURAL_FORM"},
+        )
+
+    def test_select_plural_category_cldr_rules(self) -> None:
+        # Arabic
+        self.assertEqual(select_plural_category(0, "ar"), "zero")
+        self.assertEqual(select_plural_category(1, "ar"), "one")
+        self.assertEqual(select_plural_category(2, "ar"), "two")
+        self.assertEqual(select_plural_category(5, "ar"), "few")
+        self.assertEqual(select_plural_category(15, "ar"), "many")
+        self.assertEqual(select_plural_category(100, "ar"), "other")
+        self.assertEqual(select_plural_category("3.5", "ar"), "other")
+
+        # French (0 and 1 -> one; 1_000_000 -> many; 1000000.0 -> other)
+        self.assertEqual(select_plural_category(0, "fr"), "one")
+        self.assertEqual(select_plural_category("1.5", "fr"), "one")
+        self.assertEqual(select_plural_category(2, "fr"), "other")
+        self.assertEqual(select_plural_category(1_000_000, "fr"), "many")
+        self.assertEqual(select_plural_category(Decimal("1000000.0"), "fr"), "other")
+
+        # Swahili (only integer 1 with v=0 -> one)
+        self.assertEqual(select_plural_category(0, "sw"), "other")
+        self.assertEqual(select_plural_category(1, "sw"), "one")
+        self.assertEqual(select_plural_category("1.0", "sw"), "other")
+        self.assertEqual(select_plural_category(2, "sw"), "other")
+
+        # Amharic, Tigrinya, Tamazight (tzm / zgh), Yoruba
+        self.assertEqual(select_plural_category(0, "am"), "one")
+        self.assertEqual(select_plural_category(1, "am"), "one")
+        self.assertEqual(select_plural_category(2, "am"), "other")
+        self.assertEqual(select_plural_category("0.5", "ti"), "other")
+        self.assertEqual(select_plural_category(15, "tzm"), "one")
+        self.assertEqual(select_plural_category(5, "tzm"), "other")
+        self.assertEqual(select_plural_category(15, "zgh"), "other")
+        self.assertEqual(select_plural_category(1, "yo"), "other")
+
+        with self.assertRaises(ValueError):
+            select_plural_category(1, "xx-unknown")
+        with self.assertRaises(ValueError):
+            select_plural_category("not-a-number", "sw")
+
+    def test_audit_locale_pair_runs_script_qa_and_plural_leaf_checks(self) -> None:
+        source = {"welcome": "Welcome"}
+        target = {
+            "welcome": "ሰላm",
+            "days": {"one": "ቀን {n}", "other": "   "},
+        }
+        findings = audit_locale_pair(source, target, target_lang="am")
+        codes = {f.code for f in findings}
+        self.assertIn("MIXED_SCRIPT_TOKEN", codes)
+        self.assertIn("I18N_EMPTY_VALUE", codes)
 
 
 if __name__ == "__main__":

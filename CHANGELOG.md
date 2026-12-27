@@ -7,6 +7,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Added
+- **Multi-language CLDR plural-rule validation (`qalam.locale_audit`)**: Added `CLDR_PLURAL_FORMS`, `get_cldr_plural_forms`, `select_plural_category`, and `check_plural_groups` supporting Arabic (`ar`), French (`fr`), Swahili (`sw`), Amharic (`am`), Tigrinya (`ti`), Tamazight (`tzm`, `zgh`, `kab`), English (`en`), Yoruba (`yo`), and additional regional languages, flagging missing or unexpected CLDR cardinal plural categories and validating extra plural branch values.
+- **Ethiopian (Ethiopic/Ge'ez) & Amazigh (Tifinagh) script QA (`qalam.script_qa`)**: Added `audit_ethiopic_text`, `audit_tifinagh_text`, `audit_script_qa`, `ScriptFinding`, and the `qalam script-qa` CLI subcommand to catch orphan combining marks, Ethiopic punctuation spacing/mixing, mixed Ge'ez/Western numerals, dangling Tifinagh labialization (`ⵯ`) or joiner (`⵿`), unassigned Tifinagh code points, stray RTL directional marks in LTR scripts, and intra-word mixed-script tokens (also integrated into `audit_locale_pair`).
 - **CLI `--fix` with atomic file writes**: `qalam audit-css --fix` and `qalam scan --fix` safely rewrite physical CSS declarations to logical properties (`fix_css`) and add/correct `dir="rtl"` on RTL HTML roots (`fix_html_markup`) via same-directory temporary files, preserving file permissions and line endings.
 - **Public fixer APIs**: Exported `fix_css` and `fix_html_markup` from `qalam` (`qalam.css_audit`).
 

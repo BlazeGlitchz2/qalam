@@ -22,7 +22,7 @@ Status: ACTIVE
 - [ ] Add integration tests covering real-world NGO/civic JSON, PO, HTML, and CSS fixture repositories
 - [x] Harden error messages, exit codes, and CLI `--fix` atomic file writes
 - [ ] Benchmark scanning speed on large localization bundles (10k+ keys) and optimize hot paths
-- [ ] Add Arabic/French/Swahili plural-rule validation (CLDR categories) and Ethiopian/Amazigh script QA rules
+- [x] Add Arabic/French/Swahili plural-rule validation (CLDR categories) and Ethiopian/Amazigh script QA rules
 - [ ] Add optional MCP server adapter exposing `qalam` checks to AI coding assistants
 - [ ] Document troubleshooting, configuration flags, and expand `CONTRIBUTING.md`
 

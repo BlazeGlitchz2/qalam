@@ -193,6 +193,38 @@ class TestCli(unittest.TestCase):
             code, _, _ = _run_cli(["scan", str(bad_txt)])
             self.assertEqual(code, 0)
 
+    def test_script_qa_command(self) -> None:
+        code_ok, out_ok, _ = _run_cli(["script-qa", "--lang", "am", "ሰላም፣ እንዴት ነህ።"])
+        self.assertEqual(code_ok, 0)
+        self.assertIn("OK:", out_ok)
+
+        code_bad, out_bad, _ = _run_cli(["script-qa", "--json", "--lang", "zgh", "\u2d6fⴰⵎⴰⵣⵉⵖ"])
+        self.assertEqual(code_bad, 1)
+        payload = json.loads(out_bad)
+        self.assertEqual(payload[0]["code"], "TIFINAGH_DANGLING_LABIALIZATION")
+
+    def test_audit_i18n_french_and_swahili_plurals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            en = root / "en.json"
+            fr = root / "fr.json"
+            en.write_text(json.dumps({"hello": "Hello"}), encoding="utf-8")
+            fr.write_text(
+                json.dumps(
+                    {
+                        "hello": "Bonjour",
+                        "files": {"one": "{n} fichier", "other": "{n} fichiers"},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            code, out, _ = _run_cli(
+                ["audit-i18n", "--source", str(en), "--target", str(fr), "--lang", "fr", "--json"]
+            )
+            self.assertEqual(code, 1)
+            findings = json.loads(out)
+            self.assertEqual(findings[0]["code"], "I18N_INCOMPLETE_PLURALS")
+
 
 if __name__ == "__main__":
     unittest.main()

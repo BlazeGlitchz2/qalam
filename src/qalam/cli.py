@@ -24,6 +24,7 @@ from .css_audit import (
 )
 from .locale_audit import audit_locale_pair
 from .normalize import DigitStyle, normalize_arabic
+from .script_qa import audit_script_qa
 
 _CSS_EXTENSIONS = {".css", ".scss", ".sass", ".less"}
 _HTML_EXTENSIONS = {".html", ".htm"}
@@ -161,6 +162,20 @@ def _cmd_bidi_isolate(args: argparse.Namespace) -> int:
     text = _read_text_arg(args.text)
     print(isolate_ltr_tokens(text, use_fsi=args.fsi))
     return 0
+
+
+def _cmd_script_qa(args: argparse.Namespace) -> int:
+    text = _read_text_arg(args.text)
+    findings = audit_script_qa(text, lang=args.lang)
+    if args.json:
+        _emit_json([f.to_dict() for f in findings])
+    else:
+        if not findings:
+            print("OK: no script QA issues found.")
+        for f in findings:
+            extra = f" [{f.snippet}]" if f.snippet else ""
+            print(f"{f.severity.upper()} {f.script} {f.code} @{f.index}{extra}: {f.message}")
+    return 0 if not findings else 1
 
 
 def _process_markup_files(
@@ -431,6 +446,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Use First-Strong Isolate (U+2068) instead of LRI (U+2066).",
     )
     p_iso.set_defaults(func=_cmd_bidi_isolate)
+
+    p_script = sub.add_parser(
+        "script-qa",
+        help="Run Ethiopic (Amharic/Tigrinya) and Amazigh (Tifinagh) script QA rules.",
+    )
+    p_script.add_argument("text", nargs="?", help="Input text (reads stdin if omitted).")
+    p_script.add_argument(
+        "--lang",
+        default="",
+        help="Optional BCP 47 language code (e.g. am, ti, zgh).",
+    )
+    p_script.add_argument("--json", action="store_true", help="Emit JSON output.")
+    p_script.set_defaults(func=_cmd_script_qa)
 
     p_css = sub.add_parser("audit-css", help="Audit CSS/SCSS and HTML files for RTL readiness.")
     p_css.add_argument("paths", nargs="+", help="Files or directories to scan.")
