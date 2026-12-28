@@ -1,0 +1,10 @@
+{
+  "nav": {
+    "home": "Humanitarian Aid Tracker",
+    "aid_center": "Distribution point in {region}"
+  },
+  "relief": {
+    "voucher": "Voucher {code} issued for {family}",
+    "water_liters": "Daily ration: {liters}L"
+  }
+}

@@ -1,0 +1,17 @@
+msgid ""
+msgstr ""
+"Language: sw\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "navigation"
+msgid "Community Health Portal"
+msgstr "Lango la Afya ya Jamii"
+
+msgid "Appointment confirmed for {patient} at {clinic}."
+msgstr "Miadi imethibitishwa kwa {patient} katika kliniki ya {clinic}."
+
+msgid "1 mobile clinic active in {region}"
+msgid_plural "{count} mobile clinics active in {region}"
+msgstr[0] "Kliniki 1 inayotembea inafanya kazi katika {region}"
+msgstr[1] "Kliniki {count} zinazotembea zinafanya kazi katika {region}"

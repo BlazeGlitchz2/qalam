@@ -225,6 +225,42 @@ class TestCli(unittest.TestCase):
             findings = json.loads(out)
             self.assertEqual(findings[0]["code"], "I18N_INCOMPLETE_PLURALS")
 
+    def test_audit_i18n_po_and_format_error_handling(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            en_json = root / "en.json"
+            en_json.write_text('{"hi": "Hi"}', encoding="utf-8")
+            ar_po = root / "ar.po"
+            ar_po.write_text(
+                'msgid ""\nmsgstr ""\n"Language: ar\\n"\n\nmsgid "Hi"\nmsgstr "مرحبا"\n',
+                encoding="utf-8",
+            )
+            bad_po = root / "bad.po"
+            bad_po.write_text('msgstr "orphan"\n', encoding="utf-8")
+
+            code_ok, out_ok, _ = _run_cli(["audit-i18n", "--target", str(ar_po), "--json"])
+            self.assertEqual(code_ok, 0)
+            self.assertEqual(json.loads(out_ok), [])
+
+            # Missing --source for JSON returns exit code 2
+            code_missing_src, _, err_missing_src = _run_cli(
+                ["audit-i18n", "--target", str(en_json)]
+            )
+            self.assertEqual(code_missing_src, 2)
+            self.assertIn("--source is required", err_missing_src)
+
+            # Mixing JSON and PO formats returns exit code 2
+            code_mix, _, err_mix = _run_cli(
+                ["audit-i18n", "--source", str(en_json), "--target", str(ar_po)]
+            )
+            self.assertEqual(code_mix, 2)
+            self.assertIn("same format", err_mix)
+
+            # Malformed PO returns exit code 2
+            code_bad_po, _, err_bad_po = _run_cli(["audit-i18n", "--target", str(bad_po)])
+            self.assertEqual(code_bad_po, 2)
+            self.assertIn("invalid PO file", err_bad_po)
+
 
 if __name__ == "__main__":
     unittest.main()

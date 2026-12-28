@@ -1,0 +1,17 @@
+{
+  "nav": {
+    "home": "ⵜⴰⵡⵡⵓⵔⵜ ⵏ ⵜⴷⵓⵙⵉ ⵜⴰⵏⴰⵎⵓⵏⵜ",
+    "clinic_lookup": "ⴰⴼ ⴰⵙⴳⵏⴰⴼ ⴳ {district}"
+  },
+  "clinic": {
+    "greeting": "ⴰⵏⵙⵓⴼ {patient}, ⴰⵏⵎⵓⵇⵇⴰⵔ ⵏⵏⴽ ⴳ {clinic} ⵉⵜⵜⵓⵙⵏⵜⵎ.",
+    "hotline": "ⵓⵟⵟⵓⵏ ⵏ ⵜⵓⵣⵣⵍⴰ +212-520-000000"
+  },
+  "alerts": {
+    "vaccination_due": "ⴰⵙⵎⴽⵜⵉ ⵏ ⵜⴳⵣⵣⴰⵢⵜ ⵉ {{child}} ⴰⵙⵙ ⵏ {date}"
+  },
+  "patients_waiting": {
+    "one": "ⵢⴰⵏ ⵓⵎⵓⴹⵉⵏ ⴳ ⵓⵔⴰⵊⵓ",
+    "other": "{count} ⵉⵎⵓⴹⵉⵏⵏ ⴳ ⵓⵔⴰⵊⵓ"
+  }
+}

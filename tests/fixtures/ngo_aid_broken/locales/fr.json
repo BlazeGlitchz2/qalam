@@ -1,0 +1,14 @@
+{
+  "nav": {
+    "home": "Suivi de l'aide humanitaire",
+    "aid_center": "Point de distribution dans {region}"
+  },
+  "relief": {
+    "voucher": "Bon {code} émis pour {family}",
+    "water_liters": "   "
+  },
+  "kits": {
+    "one": "{count} trousse",
+    "other": "{count} trousses"
+  }
+}

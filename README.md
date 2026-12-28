@@ -11,7 +11,7 @@ Every day, millions of people across the Middle East, North Africa, and Sub-Saha
 - **Built for real regional scripts** — profiles and audits Arabic, Tifinagh (Tamazight/Amazigh), Ethiopic/Ge'ez (Amharic/Tigrinya), Hebrew, Syriac, N'Ko, Thaana, Coptic, and Latin text.
 - **Protects users from BiDi & Trojan Source bugs** — detects unbalanced directional controls, dangerous overrides (`U+202A–U+202E`), and unisolated phone numbers, URLs, emails, and template placeholders inside RTL strings.
 - **Catches RTL layout bugs early** — audits CSS/SCSS files for physical properties (`margin-left`, `padding-right`, `text-align: left`, corner radii) and proposes exact CSS Logical Property fixes (`margin-inline-start`, etc.), plus HTML `dir`/`lang` checks.
-- **Audits localization bundles** — checks placeholder parity, empty/untranslated strings, mixed Eastern/Western digit styles, CLDR plural-rule completeness (Arabic, French, Swahili, Amharic, Tigrinya, Tamazight, and more), and Ethiopic/Tifinagh script QA rules.
+- **Audits localization bundles** — checks JSON and gettext `.po`/`.pot` catalogs for placeholder parity, empty/untranslated/fuzzy strings, mixed Eastern/Western digit styles, CLDR plural-rule completeness (Arabic, French, Swahili, Amharic, Tigrinya, Tamazight, and more), and Ethiopic/Tifinagh script QA rules.
 - **Offline multi-calendar support** — exact JDN-based conversions between **Gregorian**, **Islamic (tabular Hijri)**, and **Ethiopian (Ge'ez)** calendars with zero external API calls.
 
 ## Installation
@@ -49,11 +49,13 @@ qalam audit-css --fix src/styles/
 qalam audit-css --json src/styles/app.css
 ```
 
-### 4. Audit localization JSON files against a source locale
+### 4. Audit localization JSON or gettext PO bundles
 ```bash
 qalam audit-i18n --source locales/en.json --target locales/ar.json --lang ar
 qalam audit-i18n --source locales/en.json --target locales/fr.json --lang fr
 qalam audit-i18n --source locales/en.json --target locales/sw.json --lang sw
+qalam audit-i18n --target locales/ar.po
+qalam audit-i18n --source locales/messages.pot --target locales/sw.po
 ```
 
 ### 5. Run Ethiopic & Amazigh (Tifinagh) script QA
@@ -88,6 +90,7 @@ from qalam import (
     audit_css,
     audit_html_markup,
     audit_locale_pair,
+    audit_po_text,
     audit_script_qa,
     check_bidi_safety,
     convert_date,
@@ -96,6 +99,7 @@ from qalam import (
     get_cldr_plural_forms,
     isolate_ltr_tokens,
     normalize_arabic,
+    parse_po,
     profile_scripts,
     select_plural_category,
 )

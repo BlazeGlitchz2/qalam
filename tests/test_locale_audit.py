@@ -7,10 +7,13 @@ from decimal import Decimal
 
 from qalam.locale_audit import (
     audit_locale_pair,
+    audit_po_catalog,
+    audit_po_text,
     check_plural_groups,
     extract_placeholders,
     flatten_messages,
     get_cldr_plural_forms,
+    parse_po,
     select_plural_category,
 )
 
@@ -147,6 +150,63 @@ class TestLocaleAudit(unittest.TestCase):
         codes = {f.code for f in findings}
         self.assertIn("MIXED_SCRIPT_TOKEN", codes)
         self.assertIn("I18N_EMPTY_VALUE", codes)
+
+    def test_parse_and_audit_po_catalog(self) -> None:
+        po_text = """
+msgid ""
+msgstr ""
+"Language: ar\\n"
+"Plural-Forms: nplurals=6; plural=0;\\n"
+
+#, fuzzy
+msgctxt "nav"
+msgid "Welcome {user}"
+msgstr "مرحبا {name}"
+
+#~ msgid "Obsolete entry"
+#~ msgstr "قديم"
+
+msgid "1 alert"
+msgid_plural "{n} alerts"
+msgstr[0] "لا تنبيهات"
+msgstr[1] "تنبيه واحد"
+"""
+        catalog = parse_po(po_text)
+        self.assertEqual(catalog.headers["Language"], "ar")
+        self.assertEqual(len(catalog.entries), 2)
+        self.assertEqual(catalog.entries[0].key, "nav::Welcome {user}")
+        self.assertEqual(catalog.entries[0].flags, ("fuzzy",))
+
+        findings = audit_po_catalog(catalog)
+        codes = {f.code for f in findings}
+        self.assertIn("I18N_FUZZY_TRANSLATION", codes)
+        self.assertIn("I18N_PLACEHOLDER_MISMATCH", codes)
+        self.assertIn("I18N_INCOMPLETE_ARABIC_PLURALS", codes)
+
+    def test_audit_po_text_detects_nplurals_and_missing_source_keys(self) -> None:
+        source_pot = """
+msgid "Clinic"
+msgstr ""
+
+msgid "Pharmacy"
+msgstr ""
+"""
+        target_po = """
+msgid ""
+msgstr ""
+"Language: fr\\n"
+"Plural-Forms: nplurals=2; plural=(n > 1);\\n"
+
+msgid "Clinic"
+msgstr "Clinique"
+"""
+        findings = audit_po_text(target_po, source_text=source_pot)
+        codes = {f.code for f in findings}
+        self.assertIn("I18N_INCOMPLETE_PLURALS", codes)
+        self.assertIn("I18N_MISSING_KEY", codes)
+
+        with self.assertRaises(ValueError):
+            parse_po('msgid "broken\n')
 
 
 if __name__ == "__main__":

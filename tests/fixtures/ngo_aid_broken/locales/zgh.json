@@ -1,0 +1,10 @@
+{
+  "nav": {
+    "home": "ⴰⴹⴼⴰⵕ ⵏ ⵜⵉⵡⵉⵙⵉ",
+    "aid_center": "ⴰⵏⵙⴰ ⵯ ⴳ {region}"
+  },
+  "relief": {
+    "voucher": "ⵜⴰⵏⴼⵓⵍⵜ {code} ⵉ {family}",
+    "water_liters": "ⴰⵎⵓⵔ ⵏ ⵡⴰⵙⵙ: {liters}L"
+  }
+}

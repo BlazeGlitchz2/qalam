@@ -1,0 +1,13 @@
+/* Logical CSS rules safe for both RTL (Arabic) and LTR (Amharic, Swahili, French) */
+.clinic-card {
+  margin-inline-start: 1rem;
+  padding-inline-end: 1.5rem;
+  border-inline-start: 4px solid #0d9488;
+  border-start-start-radius: 0.5rem;
+  text-align: start;
+}
+
+.status-badge {
+  float: inline-end;
+  inset-inline-end: 0.75rem;
+}

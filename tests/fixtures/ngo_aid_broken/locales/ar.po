@@ -1,0 +1,14 @@
+msgid ""
+msgstr ""
+"Language: ar\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#, fuzzy
+msgid "Distribution point in {region}"
+msgstr "نقطة التوزيع في {area}"
+
+msgid "1 family assisted"
+msgid_plural "{count} families assisted"
+msgstr[0] "عائلة واحدة"
+msgstr[1] "عائلات"

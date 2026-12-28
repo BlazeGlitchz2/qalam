@@ -1,0 +1,13 @@
+{
+  "nav": {
+    "home": "Community Health Portal",
+    "clinic_lookup": "Find clinic in {district}"
+  },
+  "clinic": {
+    "greeting": "Welcome {patient}, your visit at {clinic} is confirmed.",
+    "hotline": "Emergency hotline: +212-520-000000"
+  },
+  "alerts": {
+    "vaccination_due": "Vaccination reminder for {{child}} on {date}"
+  }
+}

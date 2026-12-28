@@ -1,0 +1,23 @@
+msgid ""
+msgstr ""
+"Language: ar\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+
+msgctxt "navigation"
+msgid "Community Health Portal"
+msgstr "بوابة الصحة المجتمعية"
+
+msgid "Appointment confirmed for {patient} at {clinic}."
+msgstr ""
+"تم تأكيد الموعد للمريض {patient} "
+"في عيادة {clinic}."
+
+msgid "1 mobile clinic active in {region}"
+msgid_plural "{count} mobile clinics active in {region}"
+msgstr[0] "لا توجد عيادات متنقلة في {region}"
+msgstr[1] "عيادة متنقلة واحدة نشطة في {region}"
+msgstr[2] "عيادتان متنقلتان نشطتان في {region}"
+msgstr[3] "{count} عيادات متنقلة نشطة في {region}"
+msgstr[4] "{count} عيادة متنقلة نشطة في {region}"
+msgstr[5] "{count} عيادة متنقلة نشطة في {region}"

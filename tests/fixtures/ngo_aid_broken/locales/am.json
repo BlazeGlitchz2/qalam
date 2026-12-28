@@ -1,0 +1,10 @@
+{
+  "nav": {
+    "home": "የእርዳታ መከታተያ",
+    "aid_center": "በ{region} የእርዳታ ማዕከል።በቅርቡ"
+  },
+  "relief": {
+    "voucher": "የ{family} ቫውቸር {code} ተሰጥቷል።",
+    "water_liters": "የቀን ድርሻ፡ {liters} ሊትር። ተረጋግጧል,"
+  }
+}

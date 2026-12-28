@@ -22,12 +22,13 @@ from .css_audit import (
     fix_css,
     fix_html_markup,
 )
-from .locale_audit import audit_locale_pair
+from .locale_audit import audit_locale_pair, audit_po_catalog, parse_po
 from .normalize import DigitStyle, normalize_arabic
 from .script_qa import audit_script_qa
 
 _CSS_EXTENSIONS = {".css", ".scss", ".sass", ".less"}
 _HTML_EXTENSIONS = {".html", ".htm"}
+_PO_EXTENSIONS = {".po", ".pot"}
 _IGNORE_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__"}
 
 
@@ -261,24 +262,55 @@ def _load_json_object(path: Path) -> dict[str, Any]:
 
 
 def _cmd_audit_i18n(args: argparse.Namespace) -> int:
-    source_path = Path(args.source)
     target_path = Path(args.target)
-    for path in (source_path, target_path):
+    source_path = Path(args.source) if args.source else None
+    is_target_po = target_path.suffix.lower() in _PO_EXTENSIONS
+
+    if source_path is None and not is_target_po:
+        return _error("--source is required when auditing JSON locale files")
+
+    paths_to_check = [target_path] if source_path is None else [source_path, target_path]
+    for path in paths_to_check:
         if not path.exists():
             return _error(f"file not found: {path}")
         if not path.is_file():
             return _error(f"expected a file, got directory or special path: {path}")
 
-    loaded: dict[Path, dict[str, Any]] = {}
-    for path in (source_path, target_path):
-        try:
-            loaded[path] = _load_json_object(path)
-        except json.JSONDecodeError as exc:
-            return _error(f"invalid JSON in {path}: {exc}")
-        except (OSError, UnicodeDecodeError, ValueError) as exc:
-            return _error(f"{path}: {exc}")
+    if source_path is not None and (source_path.suffix.lower() in _PO_EXTENSIONS) != is_target_po:
+        return _error(
+            f"source and target must use the same format (.json or .po/.pot): "
+            f"{source_path} vs {target_path}"
+        )
 
-    findings = audit_locale_pair(loaded[source_path], loaded[target_path], target_lang=args.lang)
+    if is_target_po:
+        try:
+            target_catalog = parse_po(_read_utf8_file(target_path))
+            source_catalog = (
+                parse_po(_read_utf8_file(source_path)) if source_path is not None else None
+            )
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return _error(f"invalid PO file: {exc}")
+        findings = audit_po_catalog(
+            target_catalog,
+            source=source_catalog,
+            target_lang=args.lang,
+        )
+    else:
+        assert source_path is not None
+        loaded: dict[Path, dict[str, Any]] = {}
+        for path in (source_path, target_path):
+            try:
+                loaded[path] = _load_json_object(path)
+            except json.JSONDecodeError as exc:
+                return _error(f"invalid JSON in {path}: {exc}")
+            except (OSError, UnicodeDecodeError, ValueError) as exc:
+                return _error(f"{path}: {exc}")
+        findings = audit_locale_pair(
+            loaded[source_path],
+            loaded[target_path],
+            target_lang=args.lang or "ar",
+        )
+
     if args.json:
         _emit_json([f.to_dict() for f in findings])
     else:
@@ -331,7 +363,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return _error(str(exc))
 
     bidi_findings: list[dict[str, Any]] = []
-    text_exts = _CSS_EXTENSIONS | _HTML_EXTENSIONS | {".json", ".md", ".txt", ".py", ".js", ".ts"}
+    text_exts = (
+        _CSS_EXTENSIONS
+        | _HTML_EXTENSIONS
+        | _PO_EXTENSIONS
+        | {".json", ".md", ".txt", ".py", ".js", ".ts"}
+    )
     for root in roots:
         try:
             text_files = _iter_files(root, text_exts)
@@ -472,11 +509,23 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_i18n = sub.add_parser(
         "audit-i18n",
-        help="Audit a target JSON localization bundle against a source locale.",
+        help="Audit a target JSON or gettext PO localization bundle.",
     )
-    p_i18n.add_argument("--source", required=True, help="Source JSON locale file (e.g. en.json).")
-    p_i18n.add_argument("--target", required=True, help="Target JSON locale file (e.g. ar.json).")
-    p_i18n.add_argument("--lang", default="ar", help="Target BCP 47 language code (default: ar).")
+    p_i18n.add_argument(
+        "--source",
+        required=False,
+        help="Source JSON/PO/POT locale file (required for JSON; optional for PO).",
+    )
+    p_i18n.add_argument(
+        "--target",
+        required=True,
+        help="Target JSON or PO locale file (e.g. ar.json or ar.po).",
+    )
+    p_i18n.add_argument(
+        "--lang",
+        default=None,
+        help="Target BCP 47 language code (defaults to PO Language header or 'ar').",
+    )
     p_i18n.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_i18n.set_defaults(func=_cmd_audit_i18n)
 

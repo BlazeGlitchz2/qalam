@@ -1,0 +1,13 @@
+/* Legacy civic stylesheet before RTL logical property migration */
+.aid-sidebar {
+  margin-left: 16px;
+  padding-right: 12px;
+  border-left: 3px solid #2563eb;
+  border-top-left-radius: 6px;
+  text-align: left;
+}
+
+.aid-badge {
+  float: right;
+  right: 8px !important;
+}

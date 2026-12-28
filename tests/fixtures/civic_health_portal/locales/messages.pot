@@ -1,0 +1,16 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"MIME-Version: 1.0\n"
+
+msgctxt "navigation"
+msgid "Community Health Portal"
+msgstr ""
+
+msgid "Appointment confirmed for {patient} at {clinic}."
+msgstr ""
+
+msgid "1 mobile clinic active in {region}"
+msgid_plural "{count} mobile clinics active in {region}"
+msgstr[0] ""
+msgstr[1] ""

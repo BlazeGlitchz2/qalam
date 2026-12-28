@@ -1,0 +1,17 @@
+{
+  "nav": {
+    "home": "የማህበረሰብ ጤና መግቢያ",
+    "clinic_lookup": "በ{district} ክሊኒክ ያግኙ።"
+  },
+  "clinic": {
+    "greeting": "እንኳን ደህና መጡ {patient}፣ በ{clinic} ቀጠሮዎ ተረጋግጧል።",
+    "hotline": "የአደጋ ጊዜ መስመር፡ +251-110-000000።"
+  },
+  "alerts": {
+    "vaccination_due": "ለ{{child}} የክትባት ማስታወሻ በ{date}።"
+  },
+  "patients_waiting": {
+    "one": "አንድ ታካሚ በመጠባበቅ ላይ ነው።",
+    "other": "{count} ታካሚዎች በመጠባበቅ ላይ ናቸው።"
+  }
+}
