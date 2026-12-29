@@ -131,6 +131,7 @@ python -m unittest discover -s tests -v
 ruff check src tests
 ruff format --check src tests
 mypy src
+python benchmarks/bench_large_bundles.py
 ```
 
 ## License

@@ -66,6 +66,10 @@ _WESTERN_DIGITS = "0123456789"
 _EASTERN_ARABIC_DIGITS = "٠١٢٣٤٥٦٧٨٩"
 _EXTENDED_ARABIC_DIGITS = "۰۱۲۳۴۵۶۷۸۹"
 
+_WESTERN_DIGIT_RE = re.compile(r"[0-9]")
+_EASTERN_DIGIT_RE = re.compile(r"[\u0660-\u0669]")
+_EXTENDED_DIGIT_RE = re.compile(r"[\u06f0-\u06f9]")
+
 _TO_WESTERN = str.maketrans(
     _EASTERN_ARABIC_DIGITS + _EXTENDED_ARABIC_DIGITS,
     _WESTERN_DIGITS + _WESTERN_DIGITS,
@@ -117,18 +121,24 @@ def convert_digits(text: str, style: DigitStyle = "western") -> str:
     raise ValueError(f"Unsupported digit style: {style!r}")
 
 
+def update_digit_styles(text: str, styles: set[str]) -> None:
+    """Update ``styles`` in place with any new decimal digit systems found in ``text``."""
+    if not text or len(styles) == 3:
+        return
+    if "western" not in styles and _WESTERN_DIGIT_RE.search(text) is not None:
+        styles.add("western")
+    if text.isascii():
+        return
+    if "eastern" not in styles and _EASTERN_DIGIT_RE.search(text) is not None:
+        styles.add("eastern")
+    if "extended" not in styles and _EXTENDED_DIGIT_RE.search(text) is not None:
+        styles.add("extended")
+
+
 def detect_digit_styles(text: str) -> set[str]:
     """Return the set of decimal digit systems present in ``text``."""
     styles: set[str] = set()
-    for ch in text:
-        if "0" <= ch <= "9":
-            styles.add("western")
-        elif "\u0660" <= ch <= "\u0669":
-            styles.add("eastern")
-        elif "\u06f0" <= ch <= "\u06f9":
-            styles.add("extended")
-        if len(styles) == 3:
-            break
+    update_digit_styles(text, styles)
     return styles
 
 

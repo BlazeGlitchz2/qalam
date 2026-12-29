@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,6 +56,22 @@ _SCRIPT_RANGES: tuple[tuple[str, tuple[tuple[int, int], ...]], ...] = (
 )
 
 _RTL_SCRIPTS = frozenset({"Arabic", "NKo", "Syriac", "Hebrew", "Thaana"})
+_RTL_BIDI_CLASSES = frozenset({"R", "AL"})
+_BIDI_CONTROL_RE = re.compile(r"[\u202a-\u202e\u2066-\u2069]")
+
+
+def _build_alpha_script_map() -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for name, ranges in _SCRIPT_RANGES:
+        for start, end in ranges:
+            for cp in range(start, end + 1):
+                ch = chr(cp)
+                if ch.isalpha():
+                    mapping.setdefault(ch, name)
+    return mapping
+
+
+_ALPHA_SCRIPT_MAP: dict[str, str] = _build_alpha_script_map()
 
 
 @dataclass(frozen=True)
@@ -101,30 +118,29 @@ class BidiReport:
         }
 
 
-def _classify_char_script(ch: str) -> str | None:
-    cp = ord(ch)
-    for name, ranges in _SCRIPT_RANGES:
-        for start, end in ranges:
-            if start <= cp <= end:
-                return name
-    return None
-
-
 def profile_scripts(text: str) -> dict[str, int]:
     """Count characters belonging to major MENA and African Unicode scripts."""
+    if not text:
+        return {}
     counts: dict[str, int] = {}
-    for ch in text:
-        if not ch.isalpha():
-            continue
-        script = _classify_char_script(ch)
+    get_script = _ALPHA_SCRIPT_MAP.get
+    for ch, freq in Counter(text).items():
+        script = get_script(ch)
         if script is not None:
-            counts[script] = counts.get(script, 0) + 1
+            counts[script] = counts.get(script, 0) + freq
     return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
 
 
 def has_rtl_characters(text: str) -> bool:
     """Return True if ``text`` contains strong RTL characters."""
-    return any(unicodedata.bidirectional(ch) in {"R", "AL"} for ch in text)
+    if not text or text.isascii():
+        return False
+    bidi = unicodedata.bidirectional
+    if len(text) <= 24:
+        return any(bidi(ch) in _RTL_BIDI_CLASSES for ch in text)
+    if bidi(text[0]) in _RTL_BIDI_CLASSES:
+        return True
+    return any(bidi(ch) in _RTL_BIDI_CLASSES for ch in set(text))
 
 
 def _is_inside_isolate(text: str, start: int, end: int) -> bool:
@@ -134,24 +150,25 @@ def _is_inside_isolate(text: str, start: int, end: int) -> bool:
     return False
 
 
-def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> BidiReport:
-    """Inspect ``text`` for dangerous BiDi controls, imbalances, and unisolated LTR tokens."""
-    scripts = profile_scripts(text)
-    rtl_present = has_rtl_characters(text) or any(s in _RTL_SCRIPTS for s in scripts)
-    findings: list[BidiFinding] = []
+def check_bidi_controls(text: str) -> tuple[BidiFinding, ...]:
+    """Inspect ``text`` for dangerous BiDi overrides and unbalanced isolates/embeddings."""
+    if not text or text.isascii():
+        return ()
 
+    findings: list[BidiFinding] = []
     isolate_depth = 0
     embed_depth = 0
 
-    for idx, ch in enumerate(text):
-        if ch in _DANGEROUS_BIDI:
+    for match in _BIDI_CONTROL_RE.finditer(text):
+        ch = match.group(0)
+        idx = match.start()
+        danger = _DANGEROUS_BIDI.get(ch)
+        if danger is not None:
             findings.append(
                 BidiFinding(
                     code="BIDI_OVERRIDE",
                     severity="error",
-                    message=(
-                        f"Dangerous bidirectional control character detected: {_DANGEROUS_BIDI[ch]}"
-                    ),
+                    message=f"Dangerous bidirectional control character detected: {danger}",
                     index=idx,
                     snippet=f"U+{ord(ch):04X}",
                 )
@@ -214,6 +231,15 @@ def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> Bid
                 index=len(text),
             )
         )
+
+    return tuple(findings)
+
+
+def check_bidi_safety(text: str, *, check_unisolated_tokens: bool = True) -> BidiReport:
+    """Inspect ``text`` for dangerous BiDi controls, imbalances, and unisolated LTR tokens."""
+    scripts = profile_scripts(text)
+    rtl_present = any(s in _RTL_SCRIPTS for s in scripts) or has_rtl_characters(text)
+    findings = list(check_bidi_controls(text))
 
     if rtl_present and check_unisolated_tokens:
         for match in _CLEAN_LTR_TOKEN_RE.finditer(text):

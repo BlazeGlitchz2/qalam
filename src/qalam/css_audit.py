@@ -78,6 +78,9 @@ class MarkupFinding:
 
 
 def _strip_comments_preserving_lines(css: str) -> str:
+    if "/*" not in css:
+        return css
+
     def _replace(match: re.Match[str]) -> str:
         return "".join(ch if ch in ("\n", "\r") else " " for ch in match.group(0))
 
@@ -94,6 +97,8 @@ def audit_css(css: str, *, filename: str = "") -> list[MarkupFinding]:
     findings: list[MarkupFinding] = []
 
     for line_no, line in enumerate(cleaned.splitlines(), start=1):
+        if ":" not in line:
+            continue
         for match in _CSS_DECL_RE.finditer(line):
             prop = match.group(1).lower()
             value = _IMPORTANT_RE.sub("", match.group(2).strip()).strip().lower()

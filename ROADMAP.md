@@ -21,7 +21,7 @@ Status: ACTIVE
 - [x] Run full automated test, lint, and typecheck suite locally and fix any edge cases discovered
 - [x] Add integration tests covering real-world NGO/civic JSON, PO, HTML, and CSS fixture repositories
 - [x] Harden error messages, exit codes, and CLI `--fix` atomic file writes
-- [ ] Benchmark scanning speed on large localization bundles (10k+ keys) and optimize hot paths
+- [x] Benchmark scanning speed on large localization bundles (10k+ keys) and optimize hot paths
 - [x] Add Arabic/French/Swahili plural-rule validation (CLDR categories) and Ethiopian/Amazigh script QA rules
 - [ ] Add optional MCP server adapter exposing `qalam` checks to AI coding assistants
 - [ ] Document troubleshooting, configuration flags, and expand `CONTRIBUTING.md`

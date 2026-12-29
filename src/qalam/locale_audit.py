@@ -7,8 +7,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from .bidi import check_bidi_safety
-from .normalize import detect_digit_styles
+from .bidi import check_bidi_controls
+from .normalize import update_digit_styles
 from .script_qa import audit_script_qa
 
 _PLACEHOLDER_RE = re.compile(
@@ -50,7 +50,6 @@ _LANG_ALIASES: dict[str, str] = {
 
 _EVALUABLE_PLURAL_LANGS = frozenset({"am", "ar", "en", "fr", "kab", "sw", "ti", "tzm", "yo", "zgh"})
 
-_PO_QUOTED_RE = re.compile(r'^"(.*)"$')
 _PO_MSGSTR_PLURAL_RE = re.compile(r'^msgstr\[(\d+)\]\s+(".*")$')
 _PO_NPLURALS_RE = re.compile(r"\bnplurals\s*=\s*(\d+)\b")
 _PO_SIMPLE_ESCAPES: dict[str, str] = {
@@ -199,20 +198,26 @@ def select_plural_category(count: int | float | Decimal | str, lang: str) -> str
     return "other"
 
 
-def flatten_messages(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
-    """Flatten nested JSON translation objects into dot-delimited string leaves."""
-    flat: dict[str, str] = {}
+def _flatten_into(data: dict[str, Any], prefix: str, out: dict[str, str]) -> None:
     for key, value in data.items():
         full_key = f"{prefix}.{key}" if prefix else str(key)
         if isinstance(value, dict):
-            flat.update(flatten_messages(value, prefix=full_key))
+            _flatten_into(value, full_key, out)
         elif isinstance(value, str):
-            flat[full_key] = value
+            out[full_key] = value
+
+
+def flatten_messages(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
+    """Flatten nested JSON translation objects into dot-delimited string leaves."""
+    flat: dict[str, str] = {}
+    _flatten_into(data, prefix, flat)
     return flat
 
 
 def extract_placeholders(text: str) -> set[str]:
     """Extract format placeholders (``{name}``, ``{{count}}``, ``%s``, ``%(x)s``)."""
+    if "{" not in text and "%" not in text:
+        return set()
     return set(_PLACEHOLDER_RE.findall(text))
 
 
@@ -223,6 +228,110 @@ def _is_plural_group(value: dict[str, Any]) -> bool:
     if not all(isinstance(v, str) for v in value.values()):
         return False
     return len(child_keys) >= 2 or "other" in child_keys
+
+
+def _validate_plural_group(
+    full_key: str,
+    value: dict[str, Any],
+    *,
+    base_lang: str,
+    expected: tuple[str, ...] | None,
+    findings: list[LocaleFinding],
+) -> None:
+    child_keys = set(value.keys())
+    if expected is None:
+        if "other" not in child_keys:
+            findings.append(
+                LocaleFinding(
+                    code="I18N_INCOMPLETE_PLURALS",
+                    severity="warning",
+                    key=full_key,
+                    message="Plural group is missing mandatory CLDR category: other",
+                )
+            )
+        return
+
+    missing = [form for form in expected if form not in child_keys]
+    if missing:
+        if base_lang == "ar":
+            findings.append(
+                LocaleFinding(
+                    code="I18N_INCOMPLETE_ARABIC_PLURALS",
+                    severity="warning",
+                    key=full_key,
+                    message=(
+                        "Arabic plural group is missing CLDR category/categories: "
+                        + ", ".join(missing)
+                    ),
+                )
+            )
+        else:
+            findings.append(
+                LocaleFinding(
+                    code="I18N_INCOMPLETE_PLURALS",
+                    severity="warning",
+                    key=full_key,
+                    message=(
+                        f"Plural group for '{base_lang}' is missing CLDR "
+                        f"category/categories: {', '.join(missing)}"
+                    ),
+                )
+            )
+
+    unexpected = [
+        form for form in ALL_PLURAL_CATEGORIES if form in child_keys and form not in expected
+    ]
+    if unexpected:
+        findings.append(
+            LocaleFinding(
+                code="I18N_UNEXPECTED_PLURAL_FORM",
+                severity="warning",
+                key=full_key,
+                message=(
+                    f"Plural group for '{base_lang}' includes non-CLDR category/categories "
+                    f"({', '.join(unexpected)}); expected: {', '.join(expected)}"
+                ),
+            )
+        )
+
+
+def _walk_target_bundle(
+    data: dict[str, Any],
+    *,
+    base_lang: str,
+    expected: tuple[str, ...] | None,
+    prefix: str,
+    flat: dict[str, str],
+    plural_leaves: dict[str, str],
+    plural_findings: list[LocaleFinding],
+) -> None:
+    for key, value in data.items():
+        full_key = f"{prefix}.{key}" if prefix else str(key)
+        if isinstance(value, str):
+            flat[full_key] = value
+        elif isinstance(value, dict):
+            if _is_plural_group(value):
+                for form, text in value.items():
+                    leaf_key = f"{full_key}.{form}"
+                    flat[leaf_key] = text
+                    plural_leaves[leaf_key] = text
+                _validate_plural_group(
+                    full_key,
+                    value,
+                    base_lang=base_lang,
+                    expected=expected,
+                    findings=plural_findings,
+                )
+            else:
+                _walk_target_bundle(
+                    value,
+                    base_lang=base_lang,
+                    expected=expected,
+                    prefix=full_key,
+                    flat=flat,
+                    plural_leaves=plural_leaves,
+                    plural_findings=plural_findings,
+                )
 
 
 def check_plural_groups(
@@ -241,82 +350,17 @@ def check_plural_groups(
         if not isinstance(value, dict):
             continue
         if _is_plural_group(value):
-            child_keys = set(value.keys())
-            if expected is None:
-                if "other" not in child_keys:
-                    findings.append(
-                        LocaleFinding(
-                            code="I18N_INCOMPLETE_PLURALS",
-                            severity="warning",
-                            key=full_key,
-                            message="Plural group is missing mandatory CLDR category: other",
-                        )
-                    )
-                continue
-
-            missing = [form for form in expected if form not in child_keys]
-            if missing:
-                if base_lang == "ar":
-                    findings.append(
-                        LocaleFinding(
-                            code="I18N_INCOMPLETE_ARABIC_PLURALS",
-                            severity="warning",
-                            key=full_key,
-                            message=(
-                                "Arabic plural group is missing CLDR category/categories: "
-                                + ", ".join(missing)
-                            ),
-                        )
-                    )
-                else:
-                    findings.append(
-                        LocaleFinding(
-                            code="I18N_INCOMPLETE_PLURALS",
-                            severity="warning",
-                            key=full_key,
-                            message=(
-                                f"Plural group for '{base_lang}' is missing CLDR "
-                                f"category/categories: {', '.join(missing)}"
-                            ),
-                        )
-                    )
-
-            unexpected = [
-                form
-                for form in ALL_PLURAL_CATEGORIES
-                if form in child_keys and form not in expected
-            ]
-            if unexpected:
-                findings.append(
-                    LocaleFinding(
-                        code="I18N_UNEXPECTED_PLURAL_FORM",
-                        severity="warning",
-                        key=full_key,
-                        message=(
-                            f"Plural group for '{base_lang}' includes non-CLDR category/categories "
-                            f"({', '.join(unexpected)}); expected: {', '.join(expected)}"
-                        ),
-                    )
-                )
+            _validate_plural_group(
+                full_key,
+                value,
+                base_lang=base_lang,
+                expected=expected,
+                findings=findings,
+            )
         else:
             findings.extend(check_plural_groups(value, target_lang=target_lang, prefix=full_key))
 
     return findings
-
-
-def _collect_plural_leaf_keys(data: dict[str, Any], prefix: str = "") -> dict[str, str]:
-    """Collect ``dot.key -> text`` for string leaves belonging to plural groups."""
-    leaves: dict[str, str] = {}
-    for key, value in data.items():
-        full_key = f"{prefix}.{key}" if prefix else str(key)
-        if not isinstance(value, dict):
-            continue
-        if _is_plural_group(value):
-            for form, text in value.items():
-                leaves[f"{full_key}.{form}"] = text
-        else:
-            leaves.update(_collect_plural_leaf_keys(value, prefix=full_key))
-    return leaves
 
 
 def _audit_target_string(
@@ -338,8 +382,7 @@ def _audit_target_string(
         )
         return
 
-    bidi_report = check_bidi_safety(tgt_val, check_unisolated_tokens=False)
-    for bidi_finding in bidi_report.findings:
+    for bidi_finding in check_bidi_controls(tgt_val):
         findings.append(
             LocaleFinding(
                 code=bidi_finding.code,
@@ -359,7 +402,7 @@ def _audit_target_string(
             )
         )
 
-    bundle_digit_styles.update(detect_digit_styles(tgt_val))
+    update_digit_styles(tgt_val, bundle_digit_styles)
 
 
 def _check_placeholder_parity(
@@ -391,10 +434,12 @@ def _check_placeholder_parity(
 
 
 def _unescape_po_literal(quoted: str, *, line_no: int) -> str:
-    match = _PO_QUOTED_RE.match(quoted.strip())
-    if match is None:
+    stripped = quoted.strip()
+    if len(stripped) < 2 or stripped[0] != '"' or stripped[-1] != '"':
         raise ValueError(f"line {line_no}: expected quoted PO string literal")
-    raw = match.group(1)
+    raw = stripped[1:-1]
+    if "\\" not in raw:
+        return raw
     out: list[str] = []
     idx = 0
     length = len(raw)
@@ -623,7 +668,12 @@ def audit_po_catalog(
                 findings=findings,
                 bundle_digit_styles=bundle_digit_styles,
             )
-            if entry.msgstr.strip():
+            if entry.msgstr.strip() and (
+                "{" in entry.msgid
+                or "%" in entry.msgid
+                or "{" in entry.msgstr
+                or "%" in entry.msgstr
+            ):
                 _check_placeholder_parity(
                     entry.key,
                     extract_placeholders(entry.msgid),
@@ -773,7 +823,19 @@ def audit_locale_pair(
       - CLDR plural-rule completeness and unexpected categories for ``target_lang``
     """
     src_flat = flatten_messages(source)
-    tgt_flat = flatten_messages(target)
+    tgt_flat: dict[str, str] = {}
+    plural_leaves: dict[str, str] = {}
+    plural_findings: list[LocaleFinding] = []
+    base_lang = _normalize_lang_subtag(target_lang)
+    _walk_target_bundle(
+        target,
+        base_lang=base_lang,
+        expected=get_cldr_plural_forms(base_lang),
+        prefix="",
+        flat=tgt_flat,
+        plural_leaves=plural_leaves,
+        plural_findings=plural_findings,
+    )
     findings: list[LocaleFinding] = []
     bundle_digit_styles: set[str] = set()
     audited_keys: set[str] = set()
@@ -802,15 +864,16 @@ def audit_locale_pair(
         if not tgt_val.strip():
             continue
 
-        _check_placeholder_parity(
-            key,
-            extract_placeholders(src_val),
-            extract_placeholders(tgt_val),
-            findings,
-        )
+        if "{" in src_val or "%" in src_val or "{" in tgt_val or "%" in tgt_val:
+            _check_placeholder_parity(
+                key,
+                extract_placeholders(src_val),
+                extract_placeholders(tgt_val),
+                findings,
+            )
 
     # Also validate extra plural branch values (e.g. Arabic few/many/two/zero) not in source
-    for key, tgt_val in _collect_plural_leaf_keys(target).items():
+    for key, tgt_val in plural_leaves.items():
         if key in audited_keys:
             continue
         _audit_target_string(
@@ -834,6 +897,6 @@ def audit_locale_pair(
             )
         )
 
-    findings.extend(check_plural_groups(target, target_lang=target_lang))
+    findings.extend(plural_findings)
 
     return findings

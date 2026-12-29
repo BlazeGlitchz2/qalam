@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .bidi import check_bidi_safety, isolate_ltr_tokens
+from .bidi import check_bidi_controls, check_bidi_safety, isolate_ltr_tokens
 from .calendars import CalendarName, convert_date
 from .css_audit import (
     MarkupFinding,
@@ -78,15 +78,8 @@ def atomic_write_text(path: Path, content: str, *, encoding: str = "utf-8") -> N
             tmp_path.unlink(missing_ok=True)
 
 
-def _iter_files(
-    target: Path,
-    extensions: set[str],
-    *,
-    filter_single_file: bool = False,
-) -> list[Path]:
+def _iter_files(target: Path, extensions: set[str]) -> list[Path]:
     if target.is_file():
-        if filter_single_file and target.suffix.lower() not in extensions:
-            return []
         return [target]
     if not target.is_dir():
         raise OSError(f"unsupported file type: {target}")
@@ -179,38 +172,51 @@ def _cmd_script_qa(args: argparse.Namespace) -> int:
     return 0 if not findings else 1
 
 
+def _audit_and_fix_markup_content(
+    path: Path,
+    content: str,
+    *,
+    fix: bool,
+    findings: list[MarkupFinding],
+    fixed_files: list[dict[str, Any]],
+) -> str:
+    rel = str(path)
+    is_css = path.suffix.lower() in _CSS_EXTENSIONS
+    if fix:
+        fixed_content, fix_count = fix_css(content) if is_css else fix_html_markup(content)
+        if fix_count > 0 and fixed_content != content:
+            atomic_write_text(path, fixed_content)
+            fixed_files.append({"file": rel, "fixes": fix_count})
+            content = fixed_content
+
+    if is_css:
+        findings.extend(audit_css(content, filename=rel))
+    else:
+        findings.extend(audit_html_markup(content, filename=rel))
+    return content
+
+
 def _process_markup_files(
     paths: list[Path],
     *,
     fix: bool = False,
-    filter_single_file: bool = False,
 ) -> tuple[list[MarkupFinding], list[dict[str, Any]]]:
     findings: list[MarkupFinding] = []
     fixed_files: list[dict[str, Any]] = []
     for target in paths:
-        for path in _iter_files(
-            target,
-            _CSS_EXTENSIONS | _HTML_EXTENSIONS,
-            filter_single_file=filter_single_file,
-        ):
+        for path in _iter_files(target, _CSS_EXTENSIONS | _HTML_EXTENSIONS):
             try:
                 content = _read_utf8_file(path)
             except (OSError, UnicodeDecodeError) as exc:
                 raise OSError(f"{path}: {exc}") from exc
 
-            rel = str(path)
-            is_css = path.suffix.lower() in _CSS_EXTENSIONS
-            if fix:
-                fixed_content, fix_count = fix_css(content) if is_css else fix_html_markup(content)
-                if fix_count > 0 and fixed_content != content:
-                    atomic_write_text(path, fixed_content)
-                    fixed_files.append({"file": rel, "fixes": fix_count})
-                    content = fixed_content
-
-            if is_css:
-                findings.extend(audit_css(content, filename=rel))
-            else:
-                findings.extend(audit_html_markup(content, filename=rel))
+            _audit_and_fix_markup_content(
+                path,
+                content,
+                fix=fix,
+                findings=findings,
+                fixed_files=fixed_files,
+            )
     return findings, fixed_files
 
 
@@ -353,38 +359,43 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         if not root.exists():
             return _error(f"path not found: {root}")
 
-    try:
-        markup_findings, fixed_files = _process_markup_files(
-            roots,
-            fix=args.fix,
-            filter_single_file=True,
-        )
-    except OSError as exc:
-        return _error(str(exc))
-
+    markup_exts = _CSS_EXTENSIONS | _HTML_EXTENSIONS
+    text_exts = markup_exts | _PO_EXTENSIONS | {".json", ".md", ".txt", ".py", ".js", ".ts"}
+    markup_findings: list[MarkupFinding] = []
+    fixed_files: list[dict[str, Any]] = []
     bidi_findings: list[dict[str, Any]] = []
-    text_exts = (
-        _CSS_EXTENSIONS
-        | _HTML_EXTENSIONS
-        | _PO_EXTENSIONS
-        | {".json", ".md", ".txt", ".py", ".js", ".ts"}
-    )
+
     for root in roots:
         try:
-            text_files = _iter_files(root, text_exts)
+            files = _iter_files(root, text_exts)
         except OSError as exc:
             return _error(str(exc))
-        for path in text_files:
+
+        for path in files:
+            ext = path.suffix.lower()
+            is_markup = ext in markup_exts
             try:
                 content = _read_utf8_file(path)
-            except UnicodeDecodeError:
+            except UnicodeDecodeError as exc:
+                if is_markup:
+                    return _error(f"{path}: {exc}")
                 continue
             except OSError as exc:
                 return _error(f"{path}: {exc}")
-            report = check_bidi_safety(content, check_unisolated_tokens=False)
-            for finding in report.findings:
+
+            rel = str(path)
+            if is_markup:
+                content = _audit_and_fix_markup_content(
+                    path,
+                    content,
+                    fix=args.fix,
+                    findings=markup_findings,
+                    fixed_files=fixed_files,
+                )
+
+            for finding in check_bidi_controls(content):
                 entry = finding.to_dict()
-                entry["file"] = str(path)
+                entry["file"] = rel
                 bidi_findings.append(entry)
 
     total = len(markup_findings) + len(bidi_findings)

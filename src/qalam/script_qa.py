@@ -44,6 +44,23 @@ _TIFINAGH_PRIMARY_LANGS = frozenset({"zgh"})
 _ASCII_DECIMAL_RE = re.compile(r"(?<=\d)[.,](?=\d)")
 _ELLIPSIS_RE = re.compile(r"\.{2,}")
 
+# C-speed prefilter & targeted match regexes
+_ETHIOPIC_BLOCK_RE = re.compile(r"[\u1200-\u139f\u2d80-\u2ddf\uab00-\uab2f]")
+_ETHIOPIC_LETTER_RE = re.compile(r"[\u1200-\u135a\u1380-\u138f\u2d80-\u2ddf\uab00-\uab2f]")
+_ETHIOPIC_MARK_OR_PUNCT_RE = re.compile(r"[\u135d-\u135f\u1362-\u1368]")
+_ETHIOPIC_NUMERAL_RE = re.compile(r"[\u1369-\u137c]")
+
+_TIFINAGH_BLOCK_RE = re.compile(r"[\u2d30-\u2d7f]")
+_TIFINAGH_LETTER_RE = re.compile(r"[\u2d30-\u2d67]")
+_TIFINAGH_SPECIAL_RE = re.compile(r"[\u2d68-\u2d6f\u2d71-\u2d7f]")
+
+_ASCII_DIGIT_RE = re.compile(r"[0-9]")
+_RTL_MARK_RE = re.compile(r"[\u200f\u061c\u202b\u202e\u2067]")
+_FOREIGN_LETTER_RE = re.compile(
+    r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff\u0400-\u04ff\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]"
+)
+_LOWERCASE_LATIN_RE = re.compile(r"[a-z\u00df-\u00f6\u00f8-\u00ff\u0100-\u024f\u1e00-\u1eff]")
+
 
 @dataclass(frozen=True)
 class ScriptFinding:
@@ -74,6 +91,8 @@ def _normalize_lang(lang: str) -> str:
 
 def _mask_non_prose(text: str) -> str:
     """Replace URLs, emails, and format placeholders with spaces to preserve indices."""
+    if "{" not in text and "%" not in text and "@" not in text and "http" not in text:
+        return text
     return _MASK_NON_PROSE_RE.sub(lambda m: " " * len(m.group(0)), text)
 
 
@@ -91,22 +110,8 @@ def _is_ethiopic_numeral(ch: str) -> bool:
     return 0x1369 <= ord(ch) <= 0x137C
 
 
-def _in_ethiopic_block(ch: str) -> bool:
-    cp = ord(ch)
-    return (
-        (0x1200 <= cp <= 0x137F)
-        or (0x1380 <= cp <= 0x139F)
-        or (0x2D80 <= cp <= 0x2DDF)
-        or (0xAB00 <= cp <= 0xAB2F)
-    )
-
-
 def _is_tifinagh_letter(ch: str) -> bool:
     return 0x2D30 <= ord(ch) <= 0x2D67
-
-
-def _in_tifinagh_block(ch: str) -> bool:
-    return 0x2D30 <= ord(ch) <= 0x2D7F
 
 
 def _is_tifinagh_unassigned(cp: int) -> bool:
@@ -146,22 +151,26 @@ def _check_rtl_marks_on_ltr_script(
     script_name: str,
     code: str,
 ) -> list[ScriptFinding]:
+    if _RTL_MARK_RE.search(text) is None:
+        return []
     if _has_rtl_script_chars(text):
         return []
     findings: list[ScriptFinding] = []
-    for idx, ch in enumerate(text):
-        label = _RTL_DIRECTIONAL_MARKS.get(ch)
-        if label is not None:
-            findings.append(
-                ScriptFinding(
-                    code=code,
-                    severity="warning",
-                    script=script_name,
-                    index=idx,
-                    message=(f"Stray RTL directional mark {label} inside LTR {script_name} text."),
-                    snippet=f"U+{ord(ch):04X}",
-                )
+    for match in _RTL_MARK_RE.finditer(text):
+        ch = match.group(0)
+        findings.append(
+            ScriptFinding(
+                code=code,
+                severity="warning",
+                script=script_name,
+                index=match.start(),
+                message=(
+                    f"Stray RTL directional mark {_RTL_DIRECTIONAL_MARKS[ch]} "
+                    f"inside LTR {script_name} text."
+                ),
+                snippet=f"U+{ord(ch):04X}",
             )
+        )
     return findings
 
 
@@ -171,6 +180,8 @@ def _check_mixed_script_tokens(
     script_name: str,
     is_target_char: Callable[[str], bool],
 ) -> list[ScriptFinding]:
+    if _FOREIGN_LETTER_RE.search(masked) is None:
+        return []
     findings: list[ScriptFinding] = []
     for match in _TOKEN_SPLIT_RE.finditer(masked):
         token = match.group(0)
@@ -200,21 +211,42 @@ def _check_mixed_script_tokens(
 
 
 def _has_lowercase_latin(masked: str) -> bool:
+    if _LOWERCASE_LATIN_RE.search(masked) is None:
+        return False
     return any(_is_latin_letter(ch) and ch.islower() for ch in masked)
 
 
 def audit_ethiopic_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
     """Audit Ethiopic (Amharic/Tigrinya/Ge'ez) text for script and punctuation QA issues."""
     base_lang = _normalize_lang(lang)
-    has_ethiopic_block = any(_in_ethiopic_block(ch) for ch in text)
-    if not has_ethiopic_block and base_lang not in _ETHIOPIC_LANGS:
+    is_ethiopic_lang = base_lang in _ETHIOPIC_LANGS
+    if not text:
+        return []
+    if text.isascii():
+        if not is_ethiopic_lang:
+            return []
+        masked = _mask_non_prose(text)
+        if _has_lowercase_latin(masked):
+            return [
+                ScriptFinding(
+                    code="EXPECTED_ETHIOPIC_SCRIPT",
+                    severity="warning",
+                    script="Ethiopic",
+                    index=0,
+                    message=f"Expected Ethiopic script for '{base_lang}', found only Latin prose.",
+                )
+            ]
+        return []
+
+    has_ethiopic_block = _ETHIOPIC_BLOCK_RE.search(text) is not None
+    if not has_ethiopic_block and not is_ethiopic_lang:
         return []
 
     masked = _mask_non_prose(text)
-    has_ethiopic_letters = any(_is_ethiopic_letter(ch) for ch in text)
+    has_ethiopic_letters = has_ethiopic_block and _ETHIOPIC_LETTER_RE.search(text) is not None
     findings: list[ScriptFinding] = []
 
-    if base_lang in _ETHIOPIC_LANGS and not has_ethiopic_letters and _has_lowercase_latin(masked):
+    if is_ethiopic_lang and not has_ethiopic_letters and _has_lowercase_latin(masked):
         findings.append(
             ScriptFinding(
                 code="EXPECTED_ETHIOPIC_SCRIPT",
@@ -229,72 +261,75 @@ def audit_ethiopic_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
     if not has_ethiopic_block:
         return []
 
-    # 1. Orphan Ethiopic combining marks (U+135D..U+135F)
-    for idx, ch in enumerate(text):
-        if ch in _ETHIOPIC_COMBINING_MARKS and (idx == 0 or not _is_ethiopic_letter(text[idx - 1])):
-            findings.append(
-                ScriptFinding(
-                    code="ETHIOPIC_ORPHAN_COMBINING_MARK",
-                    severity="error",
-                    script="Ethiopic",
-                    index=idx,
-                    message=("Ethiopic combining mark must follow an Ethiopic base character."),
-                    snippet=f"U+{ord(ch):04X}",
+    # 1 & 2. Orphan combining marks (U+135D..U+135F) and punctuation spacing (U+1362..U+1368)
+    text_len = len(text)
+    for match in _ETHIOPIC_MARK_OR_PUNCT_RE.finditer(text):
+        idx = match.start()
+        ch = match.group(0)
+        if ch in _ETHIOPIC_COMBINING_MARKS:
+            if idx == 0 or not _is_ethiopic_letter(text[idx - 1]):
+                findings.append(
+                    ScriptFinding(
+                        code="ETHIOPIC_ORPHAN_COMBINING_MARK",
+                        severity="error",
+                        script="Ethiopic",
+                        index=idx,
+                        message="Ethiopic combining mark must follow an Ethiopic base character.",
+                        snippet=f"U+{ord(ch):04X}",
+                    )
                 )
-            )
-
-    # 2. Punctuation spacing (space before punctuation, or missing space before next word)
-    for idx, ch in enumerate(text):
-        if ch not in _ETHIOPIC_CLAUSE_PUNCT:
-            continue
-        if idx > 0 and text[idx - 1] in (" ", "\t"):
-            findings.append(
-                ScriptFinding(
-                    code="ETHIOPIC_PUNCTUATION_SPACING",
-                    severity="warning",
-                    script="Ethiopic",
-                    index=idx,
-                    message=f"Unexpected whitespace before Ethiopic punctuation '{ch}'.",
-                    snippet=ch,
-                )
-            )
-        if idx + 1 < len(text):
-            nxt = text[idx + 1]
-            if _is_ethiopic_letter(nxt) or _is_latin_letter(nxt):
+        else:
+            if idx > 0 and text[idx - 1] in (" ", "\t"):
                 findings.append(
                     ScriptFinding(
                         code="ETHIOPIC_PUNCTUATION_SPACING",
                         severity="warning",
                         script="Ethiopic",
                         index=idx,
-                        message=f"Missing space after Ethiopic punctuation '{ch}'.",
-                        snippet=text[max(0, idx - 2) : min(len(text), idx + 3)],
+                        message=f"Unexpected whitespace before Ethiopic punctuation '{ch}'.",
+                        snippet=ch,
                     )
                 )
+            if idx + 1 < text_len:
+                nxt = text[idx + 1]
+                if _is_ethiopic_letter(nxt) or _is_latin_letter(nxt):
+                    findings.append(
+                        ScriptFinding(
+                            code="ETHIOPIC_PUNCTUATION_SPACING",
+                            severity="warning",
+                            script="Ethiopic",
+                            index=idx,
+                            message=f"Missing space after Ethiopic punctuation '{ch}'.",
+                            snippet=text[max(0, idx - 2) : min(text_len, idx + 3)],
+                        )
+                    )
 
     # 3. Mixed Ethiopic and ASCII sentence/clause punctuation
-    punct_view = _ELLIPSIS_RE.sub("   ", _ASCII_DECIMAL_RE.sub(" ", masked))
-    has_eth_punct = any(ch in _ETHIOPIC_SENTENCE_PUNCT for ch in punct_view)
-    ascii_punct_idx = next(
-        (i for i, ch in enumerate(punct_view) if ch in (".", ",", ";")),
-        None,
-    )
-    if has_ethiopic_letters and has_eth_punct and ascii_punct_idx is not None:
-        findings.append(
-            ScriptFinding(
-                code="ETHIOPIC_MIXED_PUNCTUATION",
-                severity="warning",
-                script="Ethiopic",
-                index=ascii_punct_idx,
-                message=("Text mixes Ethiopic punctuation (።/፣/፤) with ASCII punctuation (./,/;)."),
-                snippet=punct_view[ascii_punct_idx],
-            )
+    if has_ethiopic_letters and ("\u1362" in masked or "\u1363" in masked or "\u1364" in masked):
+        punct_view = _ELLIPSIS_RE.sub("   ", _ASCII_DECIMAL_RE.sub(" ", masked))
+        ascii_punct_idx = next(
+            (i for i, ch in enumerate(punct_view) if ch in (".", ",", ";")),
+            None,
         )
+        if ascii_punct_idx is not None:
+            findings.append(
+                ScriptFinding(
+                    code="ETHIOPIC_MIXED_PUNCTUATION",
+                    severity="warning",
+                    script="Ethiopic",
+                    index=ascii_punct_idx,
+                    message=(
+                        "Text mixes Ethiopic punctuation (።/፣/፤) with ASCII punctuation (./,/;)."
+                    ),
+                    snippet=punct_view[ascii_punct_idx],
+                )
+            )
 
     # 4. Mixed Ge'ez numerals and Western digits
-    has_geez_digits = any(_is_ethiopic_numeral(ch) for ch in masked)
-    has_western_digits = any("0" <= ch <= "9" for ch in masked)
-    if has_geez_digits and has_western_digits:
+    if (
+        _ETHIOPIC_NUMERAL_RE.search(masked) is not None
+        and _ASCII_DIGIT_RE.search(masked) is not None
+    ):
         findings.append(
             ScriptFinding(
                 code="ETHIOPIC_MIXED_NUMERALS",
@@ -330,19 +365,34 @@ def audit_ethiopic_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
 def audit_tifinagh_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
     """Audit Amazigh (Tifinagh) text for modifier/joiner placement, direction, and script QA."""
     base_lang = _normalize_lang(lang)
-    has_tifinagh_block = any(_in_tifinagh_block(ch) for ch in text)
+    is_tifinagh_primary = base_lang in _TIFINAGH_PRIMARY_LANGS
+    if not text:
+        return []
+    if text.isascii():
+        if not is_tifinagh_primary:
+            return []
+        masked = _mask_non_prose(text)
+        if _has_lowercase_latin(masked):
+            return [
+                ScriptFinding(
+                    code="EXPECTED_TIFINAGH_SCRIPT",
+                    severity="warning",
+                    script="Tifinagh",
+                    index=0,
+                    message=f"Expected Tifinagh script for '{base_lang}', found only Latin prose.",
+                )
+            ]
+        return []
+
+    has_tifinagh_block = _TIFINAGH_BLOCK_RE.search(text) is not None
     if not has_tifinagh_block and base_lang not in _TIFINAGH_LANGS:
         return []
 
     masked = _mask_non_prose(text)
-    has_tifinagh_letters = any(_is_tifinagh_letter(ch) for ch in text)
+    has_tifinagh_letters = has_tifinagh_block and _TIFINAGH_LETTER_RE.search(text) is not None
     findings: list[ScriptFinding] = []
 
-    if (
-        base_lang in _TIFINAGH_PRIMARY_LANGS
-        and not has_tifinagh_letters
-        and _has_lowercase_latin(masked)
-    ):
+    if is_tifinagh_primary and not has_tifinagh_letters and _has_lowercase_latin(masked):
         findings.append(
             ScriptFinding(
                 code="EXPECTED_TIFINAGH_SCRIPT",
@@ -357,23 +407,12 @@ def audit_tifinagh_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
     if not has_tifinagh_block:
         return []
 
-    for idx, ch in enumerate(text):
+    text_len = len(text)
+    for match in _TIFINAGH_SPECIAL_RE.finditer(text):
+        idx = match.start()
+        ch = match.group(0)
         cp = ord(ch)
-        if _is_tifinagh_unassigned(cp):
-            findings.append(
-                ScriptFinding(
-                    code="TIFINAGH_UNASSIGNED_CODEPOINT",
-                    severity="error",
-                    script="Tifinagh",
-                    index=idx,
-                    message=(
-                        f"Unassigned Unicode Tifinagh code point U+{cp:04X} detected "
-                        "(possible legacy font encoding)."
-                    ),
-                    snippet=f"U+{cp:04X}",
-                )
-            )
-        elif ch == _TIFINAGH_LABIALIZATION:
+        if ch == _TIFINAGH_LABIALIZATION:
             if idx == 0 or not _is_tifinagh_letter(text[idx - 1]):
                 findings.append(
                     ScriptFinding(
@@ -390,7 +429,7 @@ def audit_tifinagh_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
                 )
         elif ch == _TIFINAGH_JOINER:
             prev_ok = idx > 0 and _is_tifinagh_letter(text[idx - 1])
-            next_ok = idx + 1 < len(text) and _is_tifinagh_letter(text[idx + 1])
+            next_ok = idx + 1 < text_len and _is_tifinagh_letter(text[idx + 1])
             if not (prev_ok and next_ok):
                 findings.append(
                     ScriptFinding(
@@ -405,6 +444,20 @@ def audit_tifinagh_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
                         snippet="U+2D7F",
                     )
                 )
+        elif _is_tifinagh_unassigned(cp):
+            findings.append(
+                ScriptFinding(
+                    code="TIFINAGH_UNASSIGNED_CODEPOINT",
+                    severity="error",
+                    script="Tifinagh",
+                    index=idx,
+                    message=(
+                        f"Unassigned Unicode Tifinagh code point U+{cp:04X} detected "
+                        "(possible legacy font encoding)."
+                    ),
+                    snippet=f"U+{cp:04X}",
+                )
+            )
 
     if has_tifinagh_letters:
         findings.extend(
@@ -428,9 +481,17 @@ def audit_tifinagh_text(text: str, *, lang: str = "") -> list[ScriptFinding]:
 
 def audit_script_qa(text: str, *, lang: str = "") -> list[ScriptFinding]:
     """Run script-specific QA rules (Ethiopic and Tifinagh) on ``text``."""
+    if not text:
+        return []
     findings: list[ScriptFinding] = []
-    findings.extend(audit_ethiopic_text(text, lang=lang))
-    findings.extend(audit_tifinagh_text(text, lang=lang))
+    eth = audit_ethiopic_text(text, lang=lang)
+    tif = audit_tifinagh_text(text, lang=lang)
+    if not eth:
+        return tif
+    if not tif:
+        return eth
+    findings.extend(eth)
+    findings.extend(tif)
     # Keep deterministic source order
     findings.sort(key=lambda f: (f.index, f.code))
     return findings
