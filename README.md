@@ -4,7 +4,7 @@
 
 Every day, millions of people across the Middle East, North Africa, and Sub-Saharan Africa rely on digital health portals, education platforms, civic services, and humanitarian apps that silently break on right-to-left (RTL) layouts, mixed Arabic/French/English text, inconsistent Unicode normalization, and Western-only calendar assumptions.
 
-`qalam` ("pen" in Arabic, Swahili, and many regional languages) gives developers, NGOs, and civic-tech teams a fast, offline, zero-dependency Python library and CLI to catch and fix those bugs before they reach users.
+`qalam` ("pen" in Arabic, Swahili, and many regional languages) gives developers, NGOs, and civic-tech teams a fast, offline, zero-dependency Python library and CLI to catch and fix those bugs before they reach users. And is super user-friendly and lightweight to deploy no matter the device and is made to run on nearly any device running Windows 7 or later or has a Up-To-Date python version.
 
 ## Why `qalam`?
 - **Zero runtime dependencies** — pure Python 3.10+ standard library; works offline, on low-end machines, and inside minimal CI containers.
