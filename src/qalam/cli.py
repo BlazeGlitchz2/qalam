@@ -3,33 +3,29 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
-import os
-import stat
 import sys
-import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .bidi import check_bidi_controls, check_bidi_safety, isolate_ltr_tokens
+from .bidi import check_bidi_safety, isolate_ltr_tokens
 from .calendars import CalendarName, convert_date
-from .css_audit import (
-    MarkupFinding,
-    audit_css,
-    audit_html_markup,
-    fix_css,
-    fix_html_markup,
-)
 from .locale_audit import audit_locale_pair, audit_po_catalog, parse_po
+from .mcp import QalamMcpServer
 from .normalize import DigitStyle, normalize_arabic
+from .scanner import (
+    PO_EXTENSIONS as _PO_EXTENSIONS,
+)
+from .scanner import (
+    atomic_write_text,
+    process_markup_files,
+    read_utf8_file,
+    scan_project_paths,
+)
 from .script_qa import audit_script_qa
 
-_CSS_EXTENSIONS = {".css", ".scss", ".sass", ".less"}
-_HTML_EXTENSIONS = {".html", ".htm"}
-_PO_EXTENSIONS = {".po", ".pot"}
-_IGNORE_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", "__pycache__"}
+__all__ = ["atomic_write_text", "build_parser", "main"]
 
 
 class _CliInputError(Exception):
@@ -42,61 +38,7 @@ def _error(message: str) -> int:
 
 
 def _read_utf8_file(path: Path) -> str:
-    with path.open("r", encoding="utf-8", newline="") as fh:
-        return fh.read()
-
-
-def atomic_write_text(path: Path, content: str, *, encoding: str = "utf-8") -> None:
-    """Atomically write ``content`` to ``path`` via a same-directory temporary file."""
-    parent = path.parent
-    mode: int | None = None
-    if path.exists():
-        mode = stat.S_IMODE(path.stat().st_mode)
-
-    tmp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding=encoding,
-            newline="",
-            dir=parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            tmp_path = Path(tmp.name)
-            tmp.write(content)
-            tmp.flush()
-            with contextlib.suppress(OSError):
-                os.fsync(tmp.fileno())
-        if mode is not None:
-            os.chmod(tmp_path, mode)
-        os.replace(tmp_path, path)
-        tmp_path = None
-    finally:
-        if tmp_path is not None:
-            tmp_path.unlink(missing_ok=True)
-
-
-def _iter_files(target: Path, extensions: set[str]) -> list[Path]:
-    if target.is_file():
-        return [target]
-    if not target.is_dir():
-        raise OSError(f"unsupported file type: {target}")
-
-    def _raise_walk_error(err: OSError) -> None:
-        raise err
-
-    files: list[Path] = []
-    for root, dirnames, filenames in os.walk(target, onerror=_raise_walk_error):
-        dirnames[:] = sorted(d for d in dirnames if d not in _IGNORE_DIRS)
-        root_path = Path(root)
-        for name in sorted(filenames):
-            candidate = root_path / name
-            if candidate.suffix.lower() in extensions:
-                files.append(candidate)
-    files.sort()
-    return files
+    return read_utf8_file(path)
 
 
 def _read_text_arg(value: str | None) -> str:
@@ -172,54 +114,6 @@ def _cmd_script_qa(args: argparse.Namespace) -> int:
     return 0 if not findings else 1
 
 
-def _audit_and_fix_markup_content(
-    path: Path,
-    content: str,
-    *,
-    fix: bool,
-    findings: list[MarkupFinding],
-    fixed_files: list[dict[str, Any]],
-) -> str:
-    rel = str(path)
-    is_css = path.suffix.lower() in _CSS_EXTENSIONS
-    if fix:
-        fixed_content, fix_count = fix_css(content) if is_css else fix_html_markup(content)
-        if fix_count > 0 and fixed_content != content:
-            atomic_write_text(path, fixed_content)
-            fixed_files.append({"file": rel, "fixes": fix_count})
-            content = fixed_content
-
-    if is_css:
-        findings.extend(audit_css(content, filename=rel))
-    else:
-        findings.extend(audit_html_markup(content, filename=rel))
-    return content
-
-
-def _process_markup_files(
-    paths: list[Path],
-    *,
-    fix: bool = False,
-) -> tuple[list[MarkupFinding], list[dict[str, Any]]]:
-    findings: list[MarkupFinding] = []
-    fixed_files: list[dict[str, Any]] = []
-    for target in paths:
-        for path in _iter_files(target, _CSS_EXTENSIONS | _HTML_EXTENSIONS):
-            try:
-                content = _read_utf8_file(path)
-            except (OSError, UnicodeDecodeError) as exc:
-                raise OSError(f"{path}: {exc}") from exc
-
-            _audit_and_fix_markup_content(
-                path,
-                content,
-                fix=fix,
-                findings=findings,
-                fixed_files=fixed_files,
-            )
-    return findings, fixed_files
-
-
 def _cmd_audit_css(args: argparse.Namespace) -> int:
     paths = [Path(p) for p in args.paths]
     for path in paths:
@@ -227,7 +121,7 @@ def _cmd_audit_css(args: argparse.Namespace) -> int:
             return _error(f"path not found: {path}")
 
     try:
-        findings, fixed_files = _process_markup_files(paths, fix=args.fix)
+        findings, fixed_files = process_markup_files(paths, fix=args.fix)
     except OSError as exc:
         return _error(str(exc))
 
@@ -359,73 +253,43 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         if not root.exists():
             return _error(f"path not found: {root}")
 
-    markup_exts = _CSS_EXTENSIONS | _HTML_EXTENSIONS
-    text_exts = markup_exts | _PO_EXTENSIONS | {".json", ".md", ".txt", ".py", ".js", ".ts"}
-    markup_findings: list[MarkupFinding] = []
-    fixed_files: list[dict[str, Any]] = []
-    bidi_findings: list[dict[str, Any]] = []
+    try:
+        result = scan_project_paths(roots, fix=args.fix)
+    except OSError as exc:
+        return _error(str(exc))
 
-    for root in roots:
-        try:
-            files = _iter_files(root, text_exts)
-        except OSError as exc:
-            return _error(str(exc))
-
-        for path in files:
-            ext = path.suffix.lower()
-            is_markup = ext in markup_exts
-            try:
-                content = _read_utf8_file(path)
-            except UnicodeDecodeError as exc:
-                if is_markup:
-                    return _error(f"{path}: {exc}")
-                continue
-            except OSError as exc:
-                return _error(f"{path}: {exc}")
-
-            rel = str(path)
-            if is_markup:
-                content = _audit_and_fix_markup_content(
-                    path,
-                    content,
-                    fix=args.fix,
-                    findings=markup_findings,
-                    fixed_files=fixed_files,
-                )
-
-            for finding in check_bidi_controls(content):
-                entry = finding.to_dict()
-                entry["file"] = rel
-                bidi_findings.append(entry)
-
-    total = len(markup_findings) + len(bidi_findings)
-    total_fixes = sum(entry["fixes"] for entry in fixed_files)
+    total = result.total_findings
+    total_fixes = result.total_fixes
     if args.json:
-        payload: dict[str, Any] = {
-            "paths": [str(r) for r in roots],
-            "total_findings": total,
-            "markup_findings": [f.to_dict() for f in markup_findings],
-            "bidi_findings": bidi_findings,
-        }
-        if args.fix:
-            payload["fixed_files"] = fixed_files
-            payload["total_fixes"] = total_fixes
-        _emit_json(payload)
+        _emit_json(result.to_dict(include_fixes=args.fix))
     else:
         if total_fixes > 0:
-            print(f"Fixed {total_fixes} issue(s) across {len(fixed_files)} file(s).")
+            print(f"Fixed {total_fixes} issue(s) across {len(result.fixed_files)} file(s).")
         target_label = ", ".join(str(r) for r in roots)
         if total == 0:
             print(f"OK: {target_label} passed all qalam checks.")
         else:
-            for f in markup_findings:
+            for f in result.markup_findings:
                 print(f"{f.severity.upper()} {f.file}:{f.line}:{f.column} {f.code}: {f.message}")
-            for entry in bidi_findings:
+            for entry in result.bidi_findings:
                 print(
                     f"{entry['severity'].upper()} {entry['file']}@{entry['index']} "
                     f"{entry['code']}: {entry['message']}"
                 )
     return 0 if total == 0 else 1
+
+
+def _cmd_mcp(args: argparse.Namespace) -> int:
+    from . import __version__
+
+    root_dir: Path | None = None
+    if args.root is not None:
+        root_dir = Path(args.root)
+        if not root_dir.exists() or not root_dir.is_dir():
+            return _error(f"root directory not found: {args.root}")
+
+    server = QalamMcpServer(root_dir=root_dir, version=__version__)
+    return server.serve_stdio()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -568,6 +432,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_scan.add_argument("--json", action="store_true", help="Emit JSON output.")
     p_scan.set_defaults(func=_cmd_scan)
+
+    p_mcp = sub.add_parser(
+        "mcp",
+        help="Run a zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 server over stdio.",
+    )
+    p_mcp.add_argument(
+        "--root",
+        default=None,
+        help="Optional workspace root directory to confine file-based MCP tool calls.",
+    )
+    p_mcp.set_defaults(func=_cmd_mcp)
 
     return parser
 

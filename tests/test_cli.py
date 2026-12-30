@@ -138,7 +138,7 @@ class TestCli(unittest.TestCase):
             target = Path(tmp) / "sample.css"
             target.write_text("original", encoding="utf-8")
             with (
-                patch("qalam.cli.os.replace", side_effect=OSError("disk full")),
+                patch("qalam.scanner.os.replace", side_effect=OSError("disk full")),
                 self.assertRaises(OSError),
             ):
                 atomic_write_text(target, "updated")

@@ -31,6 +31,7 @@ from .locale_audit import (
     parse_po,
     select_plural_category,
 )
+from .mcp import MCP_TOOLS, McpToolDefinition, QalamMcpServer
 from .normalize import (
     convert_digits,
     detect_digit_styles,
@@ -47,13 +48,16 @@ __all__ = [
     "ALL_PLURAL_CATEGORIES",
     "ARABIC_PLURAL_FORMS",
     "CLDR_PLURAL_FORMS",
+    "MCP_TOOLS",
     "BidiFinding",
     "BidiReport",
     "CalendarDate",
     "LocaleFinding",
     "MarkupFinding",
+    "McpToolDefinition",
     "PoCatalog",
     "PoEntry",
+    "QalamMcpServer",
     "ScriptFinding",
     "__version__",
     "audit_css",

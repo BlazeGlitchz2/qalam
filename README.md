@@ -78,6 +78,26 @@ qalam scan .
 qalam scan --fix .
 ```
 
+### 8. Run as a zero-dependency MCP server for AI coding assistants
+```bash
+qalam mcp --root .
+```
+
+Example MCP client configuration (`mcpServers`):
+
+```json
+{
+  "mcpServers": {
+    "qalam": {
+      "command": "qalam",
+      "args": ["mcp", "--root", "."]
+    }
+  }
+}
+```
+
+Exposes 8 tools over JSON-RPC 2.0 stdio (supporting both newline-delimited JSON and `Content-Length` framing): `qalam_normalize`, `qalam_bidi_check`, `qalam_bidi_isolate`, `qalam_script_qa`, `qalam_audit_css`, `qalam_audit_i18n`, `qalam_convert_date`, and `qalam_scan_project` (with `--root` confining file paths to the workspace).
+
 Exit codes:
 - `0` — clean (no findings)
 - `1` — one or more findings reported
@@ -87,6 +107,7 @@ Exit codes:
 
 ```python
 from qalam import (
+    QalamMcpServer,
     audit_css,
     audit_html_markup,
     audit_locale_pair,
