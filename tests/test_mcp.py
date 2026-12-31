@@ -277,6 +277,16 @@ class TestMcpTools(unittest.TestCase):
                 self.assertFalse(file_i18n["is_clean"])
                 self.assertEqual(file_i18n["findings"][0]["code"], "I18N_PLACEHOLDER_MISMATCH")
 
+                # Scan with ignore pattern skips matching paths
+                scan_ignored = _decode_tool_json(
+                    _call_tool(
+                        server,
+                        "qalam_scan_project",
+                        {"paths": ["."], "ignore": ["*.css", "*.html"]},
+                    )
+                )
+                self.assertEqual(scan_ignored["total_findings"], 0)
+
                 # Scan without fix, then scan with fix
                 scan_before = _decode_tool_json(
                     _call_tool(server, "qalam_scan_project", {"paths": ["."]})

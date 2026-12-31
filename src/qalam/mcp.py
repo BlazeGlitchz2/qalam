@@ -160,6 +160,7 @@ def _tool_audit_css(server: QalamMcpServer, args: dict[str, Any]) -> dict[str, A
     content = _optional_str(args, "content")
     path_raw = _optional_str(args, "path")
     fix = _optional_bool(args, "fix", False)
+    ignore = _optional_str_list(args, "ignore", [])
 
     if (content is None) == (path_raw is None):
         raise ValueError("Provide exactly one of 'content' or 'path'")
@@ -195,7 +196,7 @@ def _tool_audit_css(server: QalamMcpServer, args: dict[str, Any]) -> dict[str, A
     if not target.exists():
         raise FileNotFoundError(f"path not found: {path_raw}")
 
-    markup_findings, fixed_files = process_markup_files([target], fix=fix)
+    markup_findings, fixed_files = process_markup_files([target], fix=fix, ignore=ignore)
     payload = {
         "path": str(target),
         "is_clean": not markup_findings,
@@ -340,6 +341,7 @@ def _tool_scan_project(server: QalamMcpServer, args: dict[str, Any]) -> dict[str
     if not raw_paths:
         raise ValueError("'paths' must not be empty")
     fix = _optional_bool(args, "fix", False)
+    ignore = _optional_str_list(args, "ignore", [])
 
     roots: list[Path] = []
     for raw in raw_paths:
@@ -348,7 +350,7 @@ def _tool_scan_project(server: QalamMcpServer, args: dict[str, Any]) -> dict[str
             raise FileNotFoundError(f"path not found: {raw}")
         roots.append(resolved)
 
-    result = scan_project_paths(roots, fix=fix)
+    result = scan_project_paths(roots, fix=fix, ignore=ignore)
     return result.to_dict(include_fixes=fix)
 
 
@@ -470,6 +472,11 @@ MCP_TOOLS: tuple[McpToolDefinition, ...] = (
                         "Return fixed_content (for inline) or atomically rewrite files (for path)."
                     ),
                 },
+                "ignore": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional directory names, paths, or globs to exclude.",
+                },
             },
             "additionalProperties": False,
         },
@@ -556,6 +563,11 @@ MCP_TOOLS: tuple[McpToolDefinition, ...] = (
                         "Atomically apply safe RTL CSS/HTML fixes before reporting "
                         "remaining findings."
                     ),
+                },
+                "ignore": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional directory names, paths, or globs to exclude.",
                 },
             },
             "additionalProperties": False,

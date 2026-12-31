@@ -24,7 +24,7 @@ Status: ACTIVE
 - [x] Benchmark scanning speed on large localization bundles (10k+ keys) and optimize hot paths
 - [x] Add Arabic/French/Swahili plural-rule validation (CLDR categories) and Ethiopian/Amazigh script QA rules
 - [x] Add optional MCP server adapter exposing `qalam` checks to AI coding assistants
-- [ ] Document troubleshooting, configuration flags, and expand `CONTRIBUTING.md`
+- [x] Document troubleshooting, configuration flags, and expand `CONTRIBUTING.md`
 
 ## Launch Checklist
 - [ ] Verify OSI license header/file and clean git history (no secrets or temp files)

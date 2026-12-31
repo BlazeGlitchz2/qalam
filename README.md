@@ -76,6 +76,7 @@ qalam date --from gregorian 2024-09-11
 ```bash
 qalam scan .
 qalam scan --fix .
+qalam scan --ignore tests/fixtures --ignore "*.min.css" --fail-on error .
 ```
 
 ### 8. Run as a zero-dependency MCP server for AI coding assistants
@@ -96,12 +97,49 @@ Example MCP client configuration (`mcpServers`):
 }
 ```
 
-Exposes 8 tools over JSON-RPC 2.0 stdio (supporting both newline-delimited JSON and `Content-Length` framing): `qalam_normalize`, `qalam_bidi_check`, `qalam_bidi_isolate`, `qalam_script_qa`, `qalam_audit_css`, `qalam_audit_i18n`, `qalam_convert_date`, and `qalam_scan_project` (with `--root` confining file paths to the workspace).
+Exposes 8 tools over JSON-RPC 2.0 stdio (supporting both newline-delimited JSON and `Content-Length` framing): `qalam_normalize`, `qalam_bidi_check`, `qalam_bidi_isolate`, `qalam_script_qa`, `qalam_audit_css`, `qalam_audit_i18n`, `qalam_convert_date`, and `qalam_scan_project` (with `--root` confining file paths to the workspace, plus optional `ignore` patterns on CSS/project scans).
+
+## Configuration & Flags
+
+`qalam` works out of the box with zero configuration, or you can store project defaults in a `.qalam.json` file in your repository root (auto-discovered by walking upward up to `.git`). Explicit CLI flags always override `.qalam.json`, and `--ignore` patterns are merged.
+
+Example `.qalam.json`:
+
+```json
+{
+  "ignore": ["tests/fixtures", "vendor/**", "*.min.css"],
+  "scan_paths": ["src", "public"],
+  "default_lang": "ar",
+  "digits": "western",
+  "fail_on": "any",
+  "fsi": false,
+  "no_token_check": false
+}
+```
+
+### Global & Common CLI Flags
+| Flag | Applies to | Description |
+| :--- | :--- | :--- |
+| `-V`, `--version` | top-level | Print the installed `qalam` version and exit. |
+| `--config PATH` | top-level / subcommands | Load configuration from a specific `.qalam.json` file. |
+| `--no-config` | top-level / subcommands | Disable `.qalam.json` auto-discovery. |
+| `--ignore PATTERN` | `scan`, `audit-css` | Repeatable directory name, relative path, or glob to exclude. |
+| `--fail-on {any,error}` | `scan`, `audit-css`, `audit-i18n`, `bidi-check`, `script-qa` | Exit `1` on any finding (`any`, default) or only on `error`-severity findings (`error`). |
+| `--json` | check commands & `date` | Emit machine-readable JSON on `stdout`. |
+| `--fix` | `scan`, `audit-css` | Atomically rewrite physical CSS declarations and RTL HTML `dir` attributes. |
 
 Exit codes:
-- `0` — clean (no findings)
-- `1` — one or more findings reported
-- `2` — invalid arguments or I/O error
+- `0` — clean (no findings, or only `warning` findings when `--fail-on error` is active)
+- `1` — one or more findings matching the `--fail-on` threshold
+- `2` — invalid arguments, invalid `.qalam.json`, or I/O / parse error
+
+## Troubleshooting
+- **Garbled Arabic/Ethiopic/Tifinagh output in Windows terminals:** Run with `PYTHONUTF8=1` (or `chcp 65001` in `cmd.exe`) so Python stdout/stdin use UTF-8 instead of a legacy Windows code page.
+- **CI fails on intentional test fixtures or third-party CSS:** Pass `--ignore tests/fixtures --ignore "*.min.css"` or add them to `"ignore"` in `.qalam.json`.
+- **Adopting `qalam` gradually on a legacy codebase:** Use `--fail-on error` (or `"fail_on": "error"` in `.qalam.json`) so critical issues (Trojan Source BiDi overrides, missing translation keys, placeholder mismatches) fail CI while warnings are still printed for cleanup.
+- **`--source is required` or `source and target must use the same format`:** JSON localization audits require both `--source` and `--target` `.json` files. Gettext `.po` catalogs can be audited standalone (`qalam audit-i18n --target ar.po`) or paired with a `.pot`/`.po` template.
+- **Config validation errors (`exit 2`):** `qalam` rejects unknown keys or invalid types in `.qalam.json` to catch typos early. Valid keys are `ignore`, `scan_paths`, `default_lang`, `digits`, `fail_on`, `fsi`, and `no_token_check`.
+- **MCP tool returns `path ... escapes configured root`:** When running `qalam mcp --root <dir>`, all `path`/`paths`/`source_path`/`target_path` arguments must resolve inside `<dir>`. Pass inline `content`/`text` or expand `--root` to the workspace root.
 
 ## Python API
 

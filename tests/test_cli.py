@@ -261,6 +261,110 @@ class TestCli(unittest.TestCase):
             self.assertEqual(code_bad_po, 2)
             self.assertIn("invalid PO file", err_bad_po)
 
+    def test_version_flag(self) -> None:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), self.assertRaises(SystemExit) as ctx:
+            main(["--version"])
+        self.assertEqual(ctx.exception.code, 0)
+        self.assertIn("qalam 0.1.0", stdout.getvalue())
+
+    def test_config_file_ignore_fail_on_and_cli_overrides(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").mkdir()
+            (root / "clean.css").write_text(
+                ".box { margin-inline-start: 4px; }\n",
+                encoding="utf-8",
+            )
+            (root / "ignored_dir").mkdir()
+            (root / "ignored_dir" / "bad.css").write_text(
+                ".box { margin-left: 4px; }\n",
+                encoding="utf-8",
+            )
+            (root / "warn.html").write_text(
+                "<!doctype html><html><body>hi</body></html>\n",
+                encoding="utf-8",
+            )
+            cfg_path = root / ".qalam.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "ignore": ["ignored_dir"],
+                        "scan_paths": ["."],
+                        "digits": "western",
+                        "fail_on": "error",
+                        "fsi": True,
+                        "default_lang": "fr",
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            prev_cwd = Path.cwd()
+            try:
+                os.chdir(root)
+
+                # Auto-discovered .qalam.json: ignored_dir skipped, warn.html warning allowed
+                code_scan, out_scan, _ = _run_cli(["scan", "--json"])
+                self.assertEqual(code_scan, 0)
+                payload_scan = json.loads(out_scan)
+                self.assertEqual(payload_scan["total_findings"], 1)
+                self.assertEqual(payload_scan["markup_findings"][0]["severity"], "warning")
+
+                # CLI --fail-on any overrides config fail_on='error'
+                code_any, _, _ = _run_cli(["scan", "--fail-on", "any"])
+                self.assertEqual(code_any, 1)
+
+                # --no-config disables .qalam.json, so ignored_dir error is scanned and fails
+                code_nocfg, out_nocfg, _ = _run_cli(["scan", "--no-config", "--json", "."])
+                self.assertEqual(code_nocfg, 1)
+                self.assertEqual(json.loads(out_nocfg)["total_findings"], 2)
+
+                # --ignore works on audit-css and combines with config ignore
+                code_css, out_css, _ = _run_cli(
+                    ["audit-css", "--ignore", "warn.html", "--json", "."]
+                )
+                self.assertEqual(code_css, 0)
+                self.assertEqual(json.loads(out_css), [])
+
+                # Config defaults apply to normalize (digits) and bidi-isolate (fsi)
+                code_norm, out_norm, _ = _run_cli(["normalize", "١٢٣"])
+                self.assertEqual(code_norm, 0)
+                self.assertEqual(out_norm.strip(), "123")
+
+                code_norm_ovr, out_norm_ovr, _ = _run_cli(["normalize", "--digits", "keep", "١٢٣"])
+                self.assertEqual(code_norm_ovr, 0)
+                self.assertEqual(out_norm_ovr.strip(), "١٢٣")
+
+                code_iso, out_iso, _ = _run_cli(["bidi-isolate", "اتصل +212-600"])
+                self.assertEqual(code_iso, 0)
+                self.assertIn("\u2068", out_iso)
+
+                # --fail-on error also works on bidi-check and script-qa
+                code_bidi_warn, _, _ = _run_cli(
+                    ["bidi-check", "--fail-on", "error", "اتصل على +212-600-000000"]
+                )
+                self.assertEqual(code_bidi_warn, 0)
+
+                code_bidi_err, _, _ = _run_cli(
+                    ["bidi-check", "--fail-on", "error", "safe \u202e evil"]
+                )
+                self.assertEqual(code_bidi_err, 1)
+            finally:
+                os.chdir(prev_cwd)
+
+            # Explicit --config works both before and after subcommand; missing returns exit 2
+            code_pre, _, _ = _run_cli(["--config", str(cfg_path), "scan", str(root)])
+            self.assertEqual(code_pre, 0)
+            code_post, _, _ = _run_cli(["scan", "--config", str(cfg_path), str(root)])
+            self.assertEqual(code_post, 0)
+
+            code_missing, _, err_missing = _run_cli(
+                ["scan", "--config", str(root / "nope.json"), str(root)]
+            )
+            self.assertEqual(code_missing, 2)
+            self.assertIn("config file not found", err_missing)
+
 
 if __name__ == "__main__":
     unittest.main()

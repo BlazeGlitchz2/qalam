@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import contextlib
+import fnmatch
 import os
 import stat
 import tempfile
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -104,9 +106,68 @@ def atomic_write_text(path: Path, content: str, *, encoding: str = "utf-8") -> N
             tmp_path.unlink(missing_ok=True)
 
 
-def iter_files(target: Path, extensions: frozenset[str] | set[str]) -> list[Path]:
-    """Deterministically list matching files under ``target`` (skipping ignored dirs)."""
+def _normalize_ignore_patterns(
+    patterns: Sequence[str] | set[str] | frozenset[str],
+) -> tuple[str, ...]:
+    normalized: list[str] = []
+    for raw in patterns:
+        pat = raw.strip().replace("\\", "/")
+        while pat.startswith("./"):
+            pat = pat[2:]
+        pat = pat.rstrip("/")
+        if pat:
+            normalized.append(pat)
+    return tuple(normalized)
+
+
+def _is_path_ignored(
+    candidate: Path,
+    base: Path,
+    cwd: Path,
+    patterns: tuple[str, ...],
+) -> bool:
+    if not patterns:
+        return False
+
+    try:
+        rel_base = candidate.relative_to(base).as_posix()
+    except ValueError:
+        rel_base = candidate.as_posix()
+
+    rel_cwd: str | None = None
+    with contextlib.suppress(ValueError):
+        rel_cwd = candidate.resolve().relative_to(cwd).as_posix()
+
+    name = candidate.name
+    base_parts = rel_base.split("/")
+    for pat in patterns:
+        if "/" not in pat:
+            if fnmatch.fnmatchcase(name, pat) or any(
+                fnmatch.fnmatchcase(part, pat) for part in base_parts
+            ):
+                return True
+            continue
+        for rel in (rel_base, rel_cwd):
+            if rel is None:
+                continue
+            if rel == pat or rel.startswith(f"{pat}/") or fnmatch.fnmatchcase(rel, pat):
+                return True
+    return False
+
+
+def iter_files(
+    target: Path,
+    extensions: frozenset[str] | set[str],
+    *,
+    ignore: Sequence[str] | set[str] | frozenset[str] = (),
+) -> list[Path]:
+    """Deterministically list matching files under ``target`` (skipping ignored dirs/patterns)."""
+    patterns = _normalize_ignore_patterns(ignore)
+    cwd = Path.cwd().resolve()
+
     if target.is_file():
+        if _is_path_ignored(target, target.parent, cwd, patterns):
+            return []
         return [target]
     if not target.is_dir():
         raise OSError(f"unsupported file type: {target}")
@@ -116,12 +177,23 @@ def iter_files(target: Path, extensions: frozenset[str] | set[str]) -> list[Path
 
     files: list[Path] = []
     for root, dirnames, filenames in os.walk(target, onerror=_raise_walk_error):
-        dirnames[:] = sorted(d for d in dirnames if d not in IGNORE_DIRS)
         root_path = Path(root)
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            if d in IGNORE_DIRS:
+                continue
+            if patterns and _is_path_ignored(root_path / d, target, cwd, patterns):
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+
         for name in sorted(filenames):
             candidate = root_path / name
-            if candidate.suffix.lower() in extensions:
-                files.append(candidate)
+            if candidate.suffix.lower() not in extensions:
+                continue
+            if patterns and _is_path_ignored(candidate, target, cwd, patterns):
+                continue
+            files.append(candidate)
     files.sort()
     return files
 
@@ -155,13 +227,14 @@ def process_markup_files(
     paths: list[Path],
     *,
     fix: bool = False,
+    ignore: Sequence[str] | set[str] | frozenset[str] = (),
 ) -> tuple[list[MarkupFinding], list[dict[str, Any]]]:
     """Audit (and optionally fix) all CSS/SCSS/HTML files under ``paths``."""
     findings: list[MarkupFinding] = []
     fixed_files: list[dict[str, Any]] = []
     markup_exts = CSS_EXTENSIONS | HTML_EXTENSIONS
     for target in paths:
-        for path in iter_files(target, markup_exts):
+        for path in iter_files(target, markup_exts, ignore=ignore):
             try:
                 content = read_utf8_file(path)
             except (OSError, UnicodeDecodeError) as exc:
@@ -177,7 +250,12 @@ def process_markup_files(
     return findings, fixed_files
 
 
-def scan_project_paths(roots: list[Path], *, fix: bool = False) -> ProjectScanResult:
+def scan_project_paths(
+    roots: list[Path],
+    *,
+    fix: bool = False,
+    ignore: Sequence[str] | set[str] | frozenset[str] = (),
+) -> ProjectScanResult:
     """Scan ``roots`` in a single directory walk for RTL markup and BiDi control risks."""
     markup_exts = CSS_EXTENSIONS | HTML_EXTENSIONS
     markup_findings: list[MarkupFinding] = []
@@ -185,7 +263,7 @@ def scan_project_paths(roots: list[Path], *, fix: bool = False) -> ProjectScanRe
     bidi_findings: list[dict[str, Any]] = []
 
     for root in roots:
-        files = iter_files(root, SCAN_TEXT_EXTENSIONS)
+        files = iter_files(root, SCAN_TEXT_EXTENSIONS, ignore=ignore)
         for path in files:
             ext = path.suffix.lower()
             is_markup = ext in markup_exts

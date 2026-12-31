@@ -14,6 +14,7 @@ from .calendars import (
     jdn_to_gregorian,
     jdn_to_hijri,
 )
+from .config import ConfigError, QalamConfig, discover_config_path, load_config
 from .css_audit import MarkupFinding, audit_css, audit_html_markup, fix_css, fix_html_markup
 from .locale_audit import (
     ALL_PLURAL_CATEGORIES,
@@ -52,11 +53,13 @@ __all__ = [
     "BidiFinding",
     "BidiReport",
     "CalendarDate",
+    "ConfigError",
     "LocaleFinding",
     "MarkupFinding",
     "McpToolDefinition",
     "PoCatalog",
     "PoEntry",
+    "QalamConfig",
     "QalamMcpServer",
     "ScriptFinding",
     "__version__",
@@ -73,6 +76,7 @@ __all__ = [
     "convert_date",
     "convert_digits",
     "detect_digit_styles",
+    "discover_config_path",
     "ethiopian_to_jdn",
     "fix_css",
     "fix_html_markup",
@@ -87,6 +91,7 @@ __all__ = [
     "jdn_to_ethiopian",
     "jdn_to_gregorian",
     "jdn_to_hijri",
+    "load_config",
     "normalize_arabic",
     "parse_po",
     "profile_scripts",
